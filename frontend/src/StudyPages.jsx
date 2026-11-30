@@ -70,7 +70,7 @@ export function AvailabilityPage() {
       setMessage(data.configured ? 'Weekly availability saved. Future study plans will use these time blocks.' : 'Availability cleared. Set available time before generating a study plan.')
     } catch (err) {
       setErrors(err.errors || {})
-      setError(err.message)
+      setError(Object.keys(err.errors || {}).length || err.warnings?.length ? '' : err.message)
     } finally { setSaving(false) }
   }
 
@@ -145,7 +145,7 @@ function SessionEditor({ session, onSaved, onCancel }) {
     } catch (err) {
       setWarnings(err.warnings || [])
       setErrors(err.errors || {})
-      setError(err.message)
+      setError(Object.keys(err.errors || {}).length || err.warnings?.length ? '' : err.message)
     } finally { setSaving(false) }
   }
 
@@ -204,6 +204,14 @@ function PlanSummary({ plan }) {
 
 export function CalendarPage() {
   const [params, setParams] = useSearchParams()
+  function changeWeek(week) {
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      if (week) next.set('week', week)
+      else next.delete('week')
+      return next
+    })
+  }
   const week = params.get('week') || ''
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -315,7 +323,7 @@ export function CalendarPage() {
     <AlbertImport open={params.get('import') === 'albert'} onImported={() => setAttempt((value) => value + 1)} />
     {loading ? <p role="status">Loading your week…</p> : error ? <>
       <LoadError message={error} retry={() => setAttempt((value) => value + 1)} />
-      <button className="button button--soft" onClick={() => setParams({})}>Return to this week</button>
+      <button className="button button--soft" onClick={() => changeWeek()}>Return to this week</button>
     </> : data && <>
       {!data.availability_configured && <div className="study-notice"><Clock3 size={20} /><div><strong>Make room for your study plan</strong><p>Set your weekly availability before a study schedule can be generated. <NavLink to="/availability">Choose your available hours</NavLink></p></div></div>}
       {actionError && <div className="study-notice study-notice--error" role="alert">{actionError}</div>}
@@ -324,7 +332,7 @@ export function CalendarPage() {
       <section className="panel calendar-panel" aria-label="Weekly study calendar">
         <div className="panel__header calendar-toolbar">
           <div><p className="kicker">Monday – Sunday · Eastern time</p><h2 aria-live="polite">{dateLabel(data.week_start)} – {dateLabel(days[6].date, { year: 'numeric' })}</h2></div>
-          <div className="calendar-navigation"><button className="icon-button" aria-label="Previous week" onClick={() => setParams({ week: data.previous_week })}><ChevronLeft size={20} /></button><button className="button button--secondary button--small" onClick={() => setParams({})}>This week</button><button className="icon-button" aria-label="Next week" onClick={() => setParams({ week: data.next_week })}><ChevronRight size={20} /></button></div>
+          <div className="calendar-navigation"><button className="icon-button" aria-label="Previous week" onClick={() => changeWeek(data.previous_week)}><ChevronLeft size={20} /></button><button className="button button--secondary button--small" onClick={() => changeWeek()}>This week</button><button className="icon-button" aria-label="Next week" onClick={() => changeWeek(data.next_week)}><ChevronRight size={20} /></button></div>
         </div>
         <div className="calendar-summary"><span>{data.sessions.length} session{data.sessions.length === 1 ? '' : 's'}</span><span>{totalHours ? `${hoursLabelOf(completedHours)} of ${hoursLabelOf(totalHours)} study hours completed` : '0 study hours'}</span><span>Time zone: New York</span></div>
         {!data.sessions.length && !classes.length && !(data.events || []).length && <div className="calendar-empty" role="status"><CalendarDays size={26} /><div><h3>No events this week</h3><p>Browse another week or import your class schedule.</p></div></div>}

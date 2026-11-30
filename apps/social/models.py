@@ -17,10 +17,10 @@ class FriendRequestQuerySet(models.QuerySet):
         )
 
     def pending(self):
-        return self.filter(status=FriendRequest.Status.PENDING)
+        return self.filter(status=FriendRequest.Status.PENDING, sender__is_active=True, recipient__is_active=True)
 
     def accepted(self):
-        return self.filter(status=FriendRequest.Status.ACCEPTED)
+        return self.filter(status=FriendRequest.Status.ACCEPTED, sender__is_active=True, recipient__is_active=True)
 
 
 class FriendRequest(models.Model):

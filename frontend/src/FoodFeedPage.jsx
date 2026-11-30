@@ -43,7 +43,7 @@ function FoodPostFields({ values, errors, update }) {
       <input name="place_name" value={values.place_name} onChange={update} placeholder="e.g. Mamoun's Falafel" maxLength={200} required />
     </FeedField>
     <FeedField label="Description or recommendation" error={errors.description?.[0]}>
-      <textarea name="description" value={values.description} onChange={update} rows={3} placeholder="What should people order? Why do you like it?" required />
+      <textarea name="description" value={values.description} onChange={update} rows={3} maxLength={5000} placeholder="What should people order? Why do you like it?" required />
     </FeedField>
     <div className="field-pair">
       <FeedField label="Cuisine" hint="Optional" error={errors.cuisine?.[0]}>

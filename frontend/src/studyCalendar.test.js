@@ -47,6 +47,14 @@ test('availability totals support multiple blocks and an empty week', () => {
   assert.equal(availableHours([{ start_time: '09:00', end_time: '10:30' }, { start_time: '14:00', end_time: '16:00' }]), 3.5)
 })
 
+test('availability totals use each day’s union, including nested overlaps and midnight', () => {
+  const block = (weekday, start_time, end_time) => ({ weekday, start_time, end_time })
+  assert.equal(availableHours([block(0, '09:00', '12:00'), block(0, '11:00', '13:00')]), 4)
+  assert.equal(availableHours([block(0, '09:00', '11:00'), block(0, '10:30', '10:45'), block(0, '10:50', '12:00')]), 3)
+  assert.equal(availableHours([block(0, '23:00', '00:00'), block(1, '23:00', '00:00')]), 2)
+  assert.equal(availableHours([block(0, '', '13:00'), block(0, '14:00', '13:00')]), 0)
+})
+
 test('a new availability block starts after the ones already on that day', () => {
   const block = (weekday, start_time, end_time) => ({ weekday, start_time, end_time })
   assert.deepEqual(nextAvailabilityBlock([], 1), block(1, '09:00', '10:00'))

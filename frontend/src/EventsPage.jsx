@@ -60,7 +60,7 @@ export function EventsPage() {
   return <>
     <header className="page-header"><div><p className="kicker">Around NYU</p><h1>Discover events</h1><p className="page-header__subtitle">Find something worth making time for.</p></div></header>
     <form className="event-filters panel" onSubmit={filter} key={query} aria-label="Filter events">
-      <label className="field"><span className="field__label">Search events</span><input name="q" defaultValue={params.get('q') || ''} maxLength={200} placeholder="Title, host, or location" /></label>
+      <label className="field"><span className="field__label">Search events</span><input name="q" defaultValue={params.get('q') || ''} maxLength={200} placeholder="Title, description, host, or location" /></label>
       <label className="field"><span className="field__label">From date</span><input name="date_from" type="date" defaultValue={params.get('date_from') || ''} /></label>
       <label className="field"><span className="field__label">Through date</span><input name="date_to" type="date" defaultValue={params.get('date_to') || ''} /></label>
       <label className="field"><span className="field__label">Category</span><select name="category" defaultValue={params.get('category') || ''}><option value="">All categories</option>{[...new Set([...(data?.categories || []), ...(params.get('category') ? [params.get('category')] : [])])].map((category) => <option key={category}>{category}</option>)}</select></label>

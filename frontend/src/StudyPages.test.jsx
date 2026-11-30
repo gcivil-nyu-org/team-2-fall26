@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 
 import { api } from './api'
 import { AvailabilityPage, CalendarPage } from './StudyPages'
@@ -24,6 +24,33 @@ function changeTime(start = '2026-11-03T10:00', end = '2026-11-03T11:00') {
   fireEvent.input(screen.getByLabelText('Start (Eastern)'), { target: { value: start } })
   fireEvent.input(screen.getByLabelText('End (Eastern)'), { target: { value: end } })
 }
+
+test('week navigation preserves the Albert import query and other query state', async () => {
+  function Location() {
+    return <output aria-label="Current URL">{useLocation().search}</output>
+  }
+  vi.mocked(api).mockResolvedValue(week)
+  render(<MemoryRouter initialEntries={['/calendar?week=2026-11-02&import=albert&extra=kept']}><Location /><CalendarPage /></MemoryRouter>)
+  const user = userEvent.setup()
+  await user.click(await screen.findByRole('button', { name: 'Next week' }))
+  expect(screen.getByLabelText('Current URL')).toHaveTextContent('week=2026-11-09')
+  expect(screen.getByLabelText('Current URL')).toHaveTextContent('import=albert')
+  await user.click(screen.getByRole('button', { name: 'This week' }))
+  expect(screen.getByLabelText('Current URL')).not.toHaveTextContent('week=')
+  expect(screen.getByLabelText('Current URL')).toHaveTextContent('import=albert&extra=kept')
+})
+
+test('invalid reschedule displays field feedback without a generic failure banner', async () => {
+  openCalendar()
+  const user = await edit()
+  changeTime('2026-11-03T12:00', '2026-11-03T11:00')
+  vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error('Something went wrong.'), {
+    errors: { ends_at: ['The session must end after it starts.'] },
+  }))
+  await user.click(screen.getByRole('button', { name: 'Save new time' }))
+  expect(await screen.findByText('The session must end after it starts.')).toBeInTheDocument()
+  expect(screen.queryByText('Something went wrong.')).not.toBeInTheDocument()
+})
 
 test('lock and unlock update the badge and send the explicit target state', async () => {
   openCalendar()

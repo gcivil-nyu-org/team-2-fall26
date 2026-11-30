@@ -28,6 +28,13 @@ function renderThread(id = 2) {
   </MemoryRouter>)
 }
 
+test('a nameless contact email is displayed once in the conversation heading', async () => {
+  vi.mocked(realApi).mockResolvedValue({ friend: { ...sam, first_name: '', last_name: '' }, messages: [] })
+  renderThread()
+  await screen.findByRole('heading', { name: sam.email })
+  expect(screen.getAllByText(sam.email)).toHaveLength(1)
+})
+
 describe('unread counts and read tracking (#37)', () => {
   test('a friend who has written shows how many messages are unread', async () => {
     vi.mocked(realApi).mockResolvedValue({ friends: [{ ...sam, unread_messages: 3 }, { ...sam, id: 3, first_name: 'Kim', unread_messages: 0 }] })

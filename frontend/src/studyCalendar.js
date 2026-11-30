@@ -51,11 +51,20 @@ export function availableHours(blocks) {
     const [hours, mins] = value.split(':').map(Number)
     return hours * 60 + mins
   }
-  return blocks.reduce((total, block) => {
-    const start = minutes(block.start_time)
-    const end = block.end_time === '00:00' && start > 0 ? 1440 : minutes(block.end_time)
-    return total + Math.max(0, end - start) / 60
-  }, 0)
+  let total = 0
+  for (const weekday of new Set(blocks.map((block) => block.weekday))) {
+    const intervals = blocks.filter((block) => block.weekday === weekday).map((block) => {
+      const start = minutes(block.start_time)
+      return [start, block.end_time === '00:00' && start > 0 ? 1440 : minutes(block.end_time)]
+    }).filter(([start, end]) => Number.isFinite(start) && Number.isFinite(end) && end > start)
+      .sort((a, b) => a[0] - b[0])
+    let until = 0
+    for (const [start, end] of intervals) {
+      total += Math.max(0, end - Math.max(start, until))
+      until = Math.max(until, end)
+    }
+  }
+  return total / 60
 }
 
 const clockMinutes = (value) => {

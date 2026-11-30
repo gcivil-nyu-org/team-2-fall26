@@ -57,10 +57,10 @@ export default function AccountSettings({ onAccountClosed }) {
     </section>
     <section className="panel account-option account-option--danger" aria-labelledby="delete-heading">
       <div className="account-option__icon"><Trash2 size={23} /></div>
-      <div><h2 id="delete-heading">Permanently delete your account</h2><p>This deletes your account and all of its courses, assignments, and exams. You will be signed out, and this action cannot be undone.</p><button className="button button--danger-outline" disabled={saving} aria-expanded={deleting} aria-controls="account-confirmation" onClick={() => selectAction('delete')}>Delete account</button></div>
+      <div><h2 id="delete-heading">Permanently delete your account</h2><p>This deletes your account and all of its coursework, study sessions, community posts and comments, messages, friendships, and saved posts and events. You will be signed out, and this action cannot be undone.</p><button className="button button--danger-outline" disabled={saving} aria-expanded={deleting} aria-controls="account-confirmation" onClick={() => selectAction('delete')}>Delete account</button></div>
     </section>
     {action && <section id="account-confirmation" className="panel account-confirmation" aria-labelledby="confirmation-heading">
-      <div className="account-confirmation__heading"><AlertTriangle size={21} /><div><h2 id="confirmation-heading">{deleting ? 'Confirm permanent deletion' : 'Confirm deactivation'}</h2><p>{deleting ? 'Your account and its coursework will be permanently removed.' : 'Your data will stay saved, but you won’t be able to sign in until an administrator reactivates your account.'}</p></div></div>
+      <div className="account-confirmation__heading"><AlertTriangle size={21} /><div><h2 id="confirmation-heading">{deleting ? 'Confirm permanent deletion' : 'Confirm deactivation'}</h2><p>{deleting ? 'Your account, coursework, study sessions, posts, comments, messages, friendships, and saved items will be permanently removed.' : 'Your data will stay saved, but you won’t be able to sign in until an administrator reactivates your account.'}</p></div></div>
       {error && <div className="form-alert" role="alert">{error}{error.includes('session has expired') && <> <a href="/app/login">Go to sign in</a></>}</div>}
       <form onSubmit={submit} className="form-stack">
         <fieldset disabled={saving} className="account-confirmation__fields">
