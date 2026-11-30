@@ -118,11 +118,13 @@ def availability_view(request):
         forms.append((index, form))
     if not errors:
         ordered = sorted(forms, key=lambda item: (item[1].cleaned_data['weekday'], item[1].cleaned_data['start_time']))
-        for (_, previous), (index, form) in zip(ordered, ordered[1:]):
-            if (form.cleaned_data['weekday'] == previous.cleaned_data['weekday']
-                    and (previous.cleaned_data['end_time'] == time.min
-                         or form.cleaned_data['start_time'] < previous.cleaned_data['end_time'])):
-                errors[str(index)] = {'start_time': ['Time blocks on the same day cannot overlap.']}
+        for position, (index, form) in enumerate(ordered):
+            for other_index, previous in ordered[:position]:
+                if (form.cleaned_data['weekday'] == previous.cleaned_data['weekday']
+                        and (previous.cleaned_data['end_time'] == time.min
+                             or form.cleaned_data['start_time'] < previous.cleaned_data['end_time'])):
+                    for overlapping in (index, other_index):
+                        errors[str(overlapping)] = {'start_time': ['Time blocks on the same day cannot overlap.']}
     if errors:
         return JsonResponse({'detail': 'Check the highlighted time blocks.', 'errors': errors}, status=400)
     with transaction.atomic():

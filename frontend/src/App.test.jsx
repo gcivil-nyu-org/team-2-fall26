@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 
 import { api as realApi } from './api'
-import { AppShell, AuthContext, Dashboard, ProfilePage } from './App'
+import App, { AppShell, AuthContext, Dashboard, ProfilePage } from './App'
 
 vi.mock('./api', async (importOriginal) => {
   const actual = await importOriginal()
@@ -31,6 +31,116 @@ function renderWithAuth(ui, { session } = {}) {
     authValue,
   }
 }
+
+describe('testing-party regressions', () => {
+  const account = { id: 1, first_name: 'Rahul', last_name: 'Kumar', email: 'different@nyu.edu', bio: '', profile_picture: null }
+  const course = { id: 1, name: 'Algorithms', code: 'CS', semester: 'Fall 2026', assignments: [], exams: [] }
+
+  function HistoryProbe() {
+    const location = useLocation()
+    const navigate = useNavigate()
+    return <><output aria-label="Current URL">{location.pathname + location.search + location.hash}</output><button onClick={() => navigate(-1)}>Browser back</button></>
+  }
+
+  test('signing in retains the destination query and fragment', async () => {
+    let authenticated = false
+    vi.mocked(realApi).mockImplementation(async (url) => {
+      if (url === '/auth/login/') { authenticated = true; return { user: account } }
+      if (url === '/session/') return { authenticated, user: authenticated ? account : null }
+      if (url.startsWith('/study/calendar/')) return { week_start: '2026-11-30', week_end: '2026-12-07', previous_week: '2026-11-23', next_week: '2026-12-07', availability_configured: true, sessions: [] }
+      return {}
+    })
+    render(<MemoryRouter initialEntries={['/calendar?import=albert&week=2026-11-30#schedule']}><App /><HistoryProbe /></MemoryRouter>)
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Email address'), account.email)
+    await user.type(screen.getByLabelText('Password'), 'Test-password-1')
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    await waitFor(() => expect(screen.getByLabelText('Current URL')).toHaveTextContent('/calendar?import=albert&week=2026-11-30#schedule'))
+  })
+
+  test.each(['save', 'delete'])('%s replaces the obsolete course page in browser history', async (action) => {
+    vi.mocked(realApi).mockImplementation(async (url) => {
+      if (url === '/session/') return { authenticated: true, user: account }
+      if (url === '/dashboard/') return { user: account, courses: [], assignments: [], upcoming: [], study_reminders: [], metrics: { courses: 0, due_this_week: 0, overdue: 0 } }
+      if (url === '/courses/1/') return { course }
+      if (url === '/courses/') return { semester: { default: course.semester, choices: [{ value: course.semester, label: course.semester }] } }
+      return {}
+    })
+    const path = action === 'save' ? '/courses/1/edit' : '/courses/1'
+    render(<MemoryRouter initialEntries={['/dashboard', path]}><App /><HistoryProbe /></MemoryRouter>)
+    const user = userEvent.setup()
+    if (action === 'save') {
+      await user.click(await screen.findByRole('button', { name: 'Save changes' }))
+      await waitFor(() => expect(screen.getByLabelText('Current URL')).toHaveTextContent('/courses/1'))
+    } else {
+      await user.click(await screen.findByRole('button', { name: 'Delete course' }))
+      expect(screen.getByRole('alert')).toHaveTextContent('exams, study sessions, and imported class meetings')
+      await user.click(screen.getAllByRole('button', { name: 'Delete course' })[1])
+      await waitFor(() => expect(screen.getByLabelText('Current URL')).toHaveTextContent('/dashboard'))
+    }
+    await user.click(screen.getByRole('button', { name: 'Browser back' }))
+    await waitFor(() => expect(screen.getByLabelText('Current URL')).toHaveTextContent('/dashboard'))
+  })
+
+  function renderPage(path, handler) {
+    vi.mocked(realApi).mockImplementation(async (url, options = {}) => {
+      if (url === '/session/') return { authenticated: true, user: account }
+      if (url === '/social/alerts/') return { friend_requests: 0, messages: 0, new_friends: 0 }
+      return handler(url, options)
+    })
+    render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>)
+  }
+
+  test('profile counts Unicode code points and explains network failures without losing edits', async () => {
+    const user = userEvent.setup()
+    vi.mocked(realApi).mockResolvedValue({ user: { ...account, bio: '😀'.repeat(200) } })
+    renderWithAuth(<ProfilePage />)
+    expect(await screen.findByText('200 / 300')).toBeInTheDocument()
+    vi.mocked(realApi).mockRejectedValue(new Error('Failed to fetch'))
+    await user.click(screen.getByRole('button', { name: /save changes/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to fetch')
+    expect(screen.getByLabelText(/bio/i)).toHaveValue('😀'.repeat(200))
+  })
+
+  test('course creation explains an expired session', async () => {
+    renderPage('/courses/new', async (url, options) => {
+      if (options.method === 'POST') throw Object.assign(new Error('Authentication required.'), { status: 401, errors: {} })
+      return { semester: { default: 'Fall 2026', choices: [{ value: 'Fall 2026', label: 'Fall 2026' }] } }
+    })
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText('Course name'), 'Algorithms')
+    await user.click(screen.getByRole('button', { name: /add course/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Sign in again')
+    expect(screen.getByLabelText('Course name')).toHaveValue('Algorithms')
+  })
+
+  test.each(['assignments', 'exams'])('%s form shows general save failures', async (kind) => {
+    renderPage(`/courses/1/${kind}/new`, async (url, options) => {
+      if (options.method === 'POST') throw new Error('Connection lost. Please try again.')
+      return { course }
+    })
+    const user = userEvent.setup()
+    await user.type(await screen.findByLabelText(kind === 'assignments' ? 'Assignment title' : 'Exam title'), 'Midterm')
+    const date = screen.getByLabelText(kind === 'assignments' ? /deadline/i : /date and time/i)
+    await user.type(date, '2027-01-01T12:00')
+    await user.click(screen.getByRole('button', { name: kind === 'assignments' ? /add assignment/i : /add exam/i }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost')
+  })
+
+  test('missing coursework shows a recoverable not-found page without a login link', async () => {
+    renderPage('/courses/999', async () => { throw Object.assign(new Error('This page could not be found.'), { status: 404 }) })
+    expect(await screen.findByText('This page wandered off')).toBeInTheDocument()
+    expect(screen.queryByText('Go to sign in')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to overview' })).toBeInTheDocument()
+  })
+
+  test('dashboard greets the profile first name and labels the all-semester count accurately', async () => {
+    renderPage('/dashboard', async () => ({ user: account, courses: [], assignments: [], upcoming: [], study_reminders: [], deadline_reminders: [], metrics: { courses: 3, due_this_week: 0, overdue: 0 } }))
+    expect(await screen.findByRole('heading', { name: /Rahul/ })).toBeInTheDocument()
+    expect(screen.getByText('Total courses')).toBeInTheDocument()
+    expect(screen.getByText('across all semesters')).toBeInTheDocument()
+  })
+})
 
 describe('sidebar navigation', () => {
   test('links to the community food feed', () => {

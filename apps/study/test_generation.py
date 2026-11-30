@@ -90,8 +90,8 @@ class GenerateStudyPlanTests(StudyTestCase):
         self.generate()
         self.assertTrue(StudySession.objects.filter(pk=past.pk).exists())
         self.assertFalse(StudySession.objects.filter(pk=stale.pk).exists())
-        # The past hour counts, so one more hour is planned.
-        self.assertEqual(self.times(essay), [('Fri 09:00', '10:00'), ('Mon 09:00', '10:00')])
+        # An incomplete past session is missed work, not completed effort.
+        self.assertEqual(self.times(essay), [('Fri 09:00', '10:00'), ('Mon 09:00', '11:00')])
 
     def test_class_meetings_are_avoided(self):
         essay = self.task('Essay', '2026-11-11T23:59', 2)
@@ -123,10 +123,10 @@ class GenerateStudyPlanTests(StudyTestCase):
         self.assertIn('passed', reasons['Overdue'])
         self.assertEqual(response['sessions'], [])
 
-    def test_nothing_to_plan_leaves_existing_sessions_alone(self):
+    def test_nothing_to_plan_clears_unlocked_upcoming_sessions(self):
         upcoming = self.session('2026-11-10T15:00', '2026-11-10T16:00')
         self.generate()
-        self.assertTrue(StudySession.objects.filter(pk=upcoming.pk).exists())
+        self.assertFalse(StudySession.objects.filter(pk=upcoming.pk).exists())
 
     def test_generated_sessions_appear_on_the_calendar_immediately(self):
         self.task('Essay', '2026-11-11T23:59', 1)

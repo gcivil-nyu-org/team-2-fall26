@@ -41,7 +41,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .button { display: inline-flex; min-height: 44px; align-items: center; justify-content: center; gap: .55rem; padding: .68rem 1.05rem; border: 1px solid transparent; border-radius: 11px; font-weight: 700; font-size: .84rem; text-decoration: none; cursor: pointer; transition: transform .16s ease, background .16s ease, border-color .16s ease, box-shadow .16s ease; }
 .button:hover { transform: translateY(-1px); }
 .button:active { transform: translateY(0); }
-.button:disabled { cursor: wait; opacity: .65; transform: none; }
+.button:disabled { cursor: not-allowed; opacity: .65; transform: none; }
 .button--primary { background: var(--violet); color: white; box-shadow: 0 8px 18px rgba(87, 6, 140, .16); }
 .button--primary:hover { background: var(--violet-dark); }
 .button--secondary { border-color: #ddd6e3; background: white; color: #554d5e; }

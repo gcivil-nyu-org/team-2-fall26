@@ -5,8 +5,10 @@ from zoneinfo import ZoneInfo
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.utils import timezone
 
-from .models import AvailabilityBlock, StudySession
+from .models import AvailabilityBlock, ClassMeeting, StudySession
+from apps.events.models import SavedEvent
 
 NYU_TIME = ZoneInfo('America/New_York')
 
@@ -18,6 +20,17 @@ def lock_study_account(user):
 
 def reschedule_warnings(user, session, starts_at, ends_at):
     warnings = []
+    deadline = session.exam.starts_at if session.exam_id else session.assignment.due_date
+    if deadline and ends_at > deadline:
+        warnings.append('This session ends after the exam starts.' if session.exam_id else 'This session ends after the assignment is due.')
+    if starts_at < timezone.now():
+        warnings.append('This time is in the past.')
+    if ends_at - starts_at > timedelta(hours=2):
+        warnings.append('This session is longer than the recommended two hours.')
+    if ClassMeeting.objects.filter(course__owner=user, starts_at__lt=ends_at, ends_at__gt=starts_at).exists():
+        warnings.append('This time overlaps an imported class meeting.')
+    if SavedEvent.objects.filter(owner=user, event__status='confirmed', event__starts_at__lt=ends_at, event__ends_at__gt=starts_at).exists():
+        warnings.append('This time overlaps an event you saved.')
     if StudySession.objects.owned_by(user).filter(starts_at__lt=ends_at,
                                                   ends_at__gt=starts_at).exclude(pk=session.pk).exists():
         warnings.append('This time overlaps another study session.')

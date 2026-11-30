@@ -211,7 +211,7 @@ def friend_requests_view(request):
     if email == request.user.email.lower():
         return JsonResponse({'errors': {'email': ["You can't send a friend request to yourself."]}}, status=400)
 
-    recipient = User.objects.filter(email=email).first()
+    recipient = User.objects.filter(email=email, is_active=True).first()
     if recipient is None:
         return JsonResponse({'errors': {'email': ['No SemesterPilot account uses this email address.']}}, status=400)
 
@@ -336,7 +336,7 @@ def conversation_view(request, pk):
     # A matching accepted FriendRequest is required for both reading and
     # writing, including when the other person supplied a direct URL.
     friend = get_object_or_404(
-        User.objects.exclude(pk=request.user.pk),
+        User.objects.filter(is_active=True).exclude(pk=request.user.pk),
         pk=pk,
     )
     if not FriendRequest.objects.accepted().between(request.user, friend).exists():

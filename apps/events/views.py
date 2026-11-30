@@ -32,6 +32,8 @@ def payload(event, detail=False):
 def events_view(request):
     if not request.user.is_authenticated:
         return JsonResponse({'detail': 'Authentication required.'}, status=401)
+    if any('\x00' in request.GET.get(key, '') for key in ('q', 'category')):
+        return JsonResponse({'detail': 'Search text cannot contain null characters.'}, status=400)
     now = timezone.now()
     events = Event.objects.filter(status='confirmed', starts_at__gt=now).annotate(is_saved=Exists(SavedEvent.objects.filter(owner=request.user, event=OuterRef('pk'))))
     dates = {}
