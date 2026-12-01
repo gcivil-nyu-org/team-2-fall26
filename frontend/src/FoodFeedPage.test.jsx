@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
@@ -35,8 +35,9 @@ function post(overrides = {}) {
   }
 }
 
-function mockFeed(posts, onCreate) {
+function mockFeed(posts, onCreate, removed = []) {
   vi.mocked(realApi).mockImplementation(async (path, options = {}) => {
+    if (path === '/social/removed/') return { removed }
     if (path === '/social/posts/' && !options.method) return { posts }
     if (path === '/social/posts/' && options.method === 'POST' && onCreate) return onCreate(options.body)
     throw new Error(`unexpected call to api(${path})`)
@@ -70,6 +71,15 @@ describe('authors who hide their details (#31)', () => {
     expect(within(card).getByText(/Sam Lee/)).toBeInTheDocument()
     expect(card.querySelector('.food-post__author .avatar')).toHaveTextContent('S')
     expect(card).not.toHaveTextContent('null')
+  })
+
+  test('an author whose photo fails to load shows their initial, not a broken image (#175)', async () => {
+    mockFeed([post({ author: { ...sam, profile_picture: '/media/profile-pictures/gone.png' } })])
+    renderFeed()
+    const card = await screen.findByRole('article', { name: "Joe's Pizza" })
+    fireEvent.error(card.querySelector('.food-post__author img'))
+    expect(card.querySelector('.food-post__author img')).toBeNull()
+    expect(card.querySelector('.food-post__author .avatar')).toHaveTextContent('S')
   })
 
   test('an author with no name and a hidden email appears as a generic student', async () => {
@@ -933,5 +943,55 @@ describe('reporting posts and comments (#67)', () => {
     expect(within(theirs).queryByRole('button', { name: /Report/ })).not.toBeInTheDocument()
     expect(within(own).queryByRole('button', { name: /Report/ })).not.toBeInTheDocument()
     expect(within(own).queryByText('Reported')).not.toBeInTheDocument()
+  })
+})
+
+describe('being told when your content was removed (#57)', () => {
+  const removedPost = { kind: 'post', id: 4, title: 'Bad Pizza', text: '', reason: 'It was spam.', removed_at: '2026-11-20T12:00:00+00:00' }
+  const removedComment = { kind: 'comment', id: 9, title: "Joe's Pizza", text: 'buy followers', reason: 'Off topic.', removed_at: '2026-11-21T12:00:00+00:00' }
+
+  test('shows nothing when nothing was removed', async () => {
+    mockFeed([post()])
+    renderFeed()
+    await screen.findByRole('article', { name: "Joe's Pizza" })
+    expect(screen.queryByRole('status', { name: 'Removed content' })).not.toBeInTheDocument()
+  })
+
+  test('tells the author which post was removed and why', async () => {
+    mockFeed([post()], undefined, [removedPost])
+    renderFeed()
+    const notice = await screen.findByRole('status', { name: 'Removed content' })
+    expect(notice).toHaveTextContent('An administrator removed something you posted.')
+    expect(notice).toHaveTextContent('Your post “Bad Pizza” was removed')
+    expect(notice).toHaveTextContent('Reason: It was spam.')
+  })
+
+  test('tells the author which comment was removed, on which post', async () => {
+    mockFeed([post()], undefined, [removedComment])
+    renderFeed()
+    const notice = await screen.findByRole('status', { name: 'Removed content' })
+    expect(notice).toHaveTextContent('Your comment on “Joe\'s Pizza” was removed')
+    expect(notice).toHaveTextContent('buy followers')
+    expect(notice).toHaveTextContent('Reason: Off topic.')
+  })
+
+  test('lists several removals together', async () => {
+    mockFeed([post()], undefined, [removedComment, removedPost])
+    renderFeed()
+    const notice = await screen.findByRole('status', { name: 'Removed content' })
+    expect(notice).toHaveTextContent('removed some things you posted')
+    expect(within(notice).getAllByRole('listitem')).toHaveLength(2)
+  })
+
+  test('the feed still loads when the notice cannot', async () => {
+    vi.mocked(realApi).mockImplementation(async (path) => {
+      if (path === '/social/removed/') throw new Error('Network down.')
+      if (path === '/social/posts/') return { posts: [post()] }
+      throw new Error(`unexpected call to api(${path})`)
+    })
+    renderFeed()
+    expect(await screen.findByRole('article', { name: "Joe's Pizza" })).toBeInTheDocument()
+    expect(screen.queryByRole('status', { name: 'Removed content' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

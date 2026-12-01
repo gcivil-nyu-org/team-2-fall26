@@ -628,7 +628,7 @@ def course_exams_view(request, pk):
     return JsonResponse({'exam': _exam_payload(exam)}, status=201)
 
 
-@require_http_methods(['GET', 'PUT'])
+@require_http_methods(['GET', 'PUT', 'DELETE'])
 def exam_view(request, pk):
     if not request.user.is_authenticated:
         return _unauthorized()
@@ -637,6 +637,10 @@ def exam_view(request, pk):
     )
     if request.method == 'GET':
         return JsonResponse({'exam': _exam_payload(exam)})
+    if request.method == 'DELETE':
+        # Study sessions planned for the exam go with it (CASCADE).
+        exam.delete()
+        return JsonResponse({'ok': True})
     body = _json_body(request)
     if body is None:
         return JsonResponse({'detail': 'Invalid JSON.'}, status=400)

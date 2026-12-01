@@ -276,6 +276,10 @@ Run `python manage.py migrate` after updating to apply the assignment schema cha
 Existing deadlines retain their stored instant; existing assignments
 without a deadline remain readable. New submissions must include a deadline.
 
+Exams can be deleted from the course page (**Delete** icon next to the exam, with a
+confirmation). Deleting an exam also removes the study sessions planned for it; the course
+and its other exams and assignments are unaffected (`DELETE /api/exams/<id>/`, owner only).
+
 ## Account deactivation and deletion (#36)
 
 Open **Account settings** from the sidebar (`/app/settings/account`). Both
@@ -328,11 +332,12 @@ No database migration is needed.
 
 ## Removing inappropriate content (#57)
 
-Administrators remove community posts and comments that break the guidelines from the Django admin (**Social > Food posts** and **Social > Post comments**). They can also get there from the reported-content queue (**Social > Content reports**): each report shows whether its content is still visible and links to "Review and remove".
+Administrators remove community posts and comments that break the guidelines from the Django admin (**Social > Food posts** and **Social > Post comments**). They can also get there from the reported-content queue (**Social > Content reports**): each report shows whether its content is still visible, removed, or hidden because its post was removed, and links to "Review and remove".
 
 - **Remove:** select posts or comments and choose "Remove selected ...", or open one and click "Remove post" / "Remove comment". A confirmation page lists what will be removed and requires a reason (up to 300 characters); nothing is removed until it is confirmed.
 - **Community visibility:** a removed post disappears from the feed, its page, saved lists, likes, reports and shares (a shared card shows "no longer available"). A removed comment disappears from its post and from the post's comment count. Nothing is deleted, so either can be restored with "Restore selected ..." / "Restore post" / "Restore comment". Removing a post hides its comments too. The author cannot delete or edit a removed post, so the record stays.
 - **Record:** each post or comment stores who removed it, when and why, and its History in the admin lists every removal and restore.
+- **The author is told:** for 30 days after a removal, the author sees a notice on the Food feed naming the post or comment and the reason the administrator gave (only the author sees it, and it goes away if the content is restored). The reason is therefore written for the author to read.
 - **Reports:** removing a post or comment marks its open reports as reviewed (by the administrator who removed it) and says so in each report's History. Restoring does not reopen them; use "Reopen" if needed (#56).
 - **Who can:** only active administrators holding the `remove_foodpost` / `remove_postcomment` permission. The Administrators group gets both automatically, and existing groups are updated after `migrate`. Students cannot remove anyone's content, and posts and comments cannot be edited or deleted in the admin.
 
@@ -411,6 +416,11 @@ in the applicable EB environment. Use a properly scoped EC2 instance role
 rather than embedding static AWS keys in environment properties. Flagging this the same way the SMTP setup was flagged for
 password reset: it's an infrastructure/ops task for whoever manages the EB
 environments and AWS account, not something this app's code alone can finish.
+
+**Missing photos never show as broken images (#175).** Wherever a profile photo is shown
+(sidebar, profile page, friends, messages, community feed and comments), the app falls back to
+the student's initial if the image can't be loaded. Until S3 is configured, production refuses
+new uploads with a clear message (see above); `/media/` is not served by the app in production.
 
 **Also fixed:** EB's default nginx config caps uploads at 1MB, below our 2MB
 app-level limit, which would reject a valid upload before it even reached
