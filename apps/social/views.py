@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 from django.db import IntegrityError, models, transaction
 from django.http import JsonResponse
@@ -411,6 +412,36 @@ def alerts_view(request):
         'friend_requests': friend_requests,
         'unread_messages': sum(unread.values()),
     })
+
+
+# #57: how long a student is told about something an administrator removed.
+# It leaves the notice by itself, and sooner if the content is restored.
+REMOVAL_NOTICE_DAYS = 30
+
+
+@require_GET
+def removed_content_view(request):
+    # #57: the student's own posts and comments an administrator removed
+    # recently, with the reason, so removed content does not just vanish.
+    # Only the author's own content is ever listed.
+    if not request.user.is_authenticated:
+        return _unauthorized()
+    since = timezone.now() - timedelta(days=REMOVAL_NOTICE_DAYS)
+    removed = [
+        {
+            'kind': 'post', 'id': post.pk, 'title': post.place_name, 'text': '',
+            'reason': post.removal_reason, 'removed_at': post.removed_at.isoformat(),
+        }
+        for post in FoodPost.objects.filter(author=request.user, removed_at__gte=since)
+    ] + [
+        {
+            'kind': 'comment', 'id': comment.pk, 'title': comment.post.place_name, 'text': comment.body[:120],
+            'reason': comment.removal_reason, 'removed_at': comment.removed_at.isoformat(),
+        }
+        for comment in PostComment.objects.filter(author=request.user, removed_at__gte=since).select_related('post')
+    ]
+    removed.sort(key=lambda item: item['removed_at'], reverse=True)
+    return JsonResponse({'removed': removed})
 
 
 @require_http_methods(['GET', 'PATCH', 'DELETE'])

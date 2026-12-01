@@ -36,6 +36,7 @@ class RemovalForm(forms.Form):
     # The reason is kept with the removal (#57), so there is always a record of why.
     reason = forms.CharField(
         label='Reason for removal',
+        help_text='The author is told about the removal and sees this reason, so keep it clear and professional.',
         max_length=300,
         strip=True,
         widget=forms.Textarea(attrs={'rows': 3}),
@@ -320,7 +321,12 @@ class ContentReportAdmin(admin.ModelAdmin):
 
     @admin.display(description='Status')
     def content_status(self, report):
-        return 'Removed' if report.content.is_removed else 'Visible'
+        if report.content.is_removed:
+            return 'Removed'
+        # A comment on a removed post is hidden with the post.
+        if report.comment_id and report.comment.post.is_removed:
+            return 'Hidden (post removed)'
+        return 'Visible'
 
     @admin.display(description='Moderate')
     def moderate_link(self, report):

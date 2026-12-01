@@ -328,11 +328,12 @@ No database migration is needed.
 
 ## Removing inappropriate content (#57)
 
-Administrators remove community posts and comments that break the guidelines from the Django admin (**Social > Food posts** and **Social > Post comments**). They can also get there from the reported-content queue (**Social > Content reports**): each report shows whether its content is still visible and links to "Review and remove".
+Administrators remove community posts and comments that break the guidelines from the Django admin (**Social > Food posts** and **Social > Post comments**). They can also get there from the reported-content queue (**Social > Content reports**): each report shows whether its content is still visible, removed, or hidden because its post was removed, and links to "Review and remove".
 
 - **Remove:** select posts or comments and choose "Remove selected ...", or open one and click "Remove post" / "Remove comment". A confirmation page lists what will be removed and requires a reason (up to 300 characters); nothing is removed until it is confirmed.
 - **Community visibility:** a removed post disappears from the feed, its page, saved lists, likes, reports and shares (a shared card shows "no longer available"). A removed comment disappears from its post and from the post's comment count. Nothing is deleted, so either can be restored with "Restore selected ..." / "Restore post" / "Restore comment". Removing a post hides its comments too. The author cannot delete or edit a removed post, so the record stays.
 - **Record:** each post or comment stores who removed it, when and why, and its History in the admin lists every removal and restore.
+- **The author is told:** for 30 days after a removal, the author sees a notice on the Food feed naming the post or comment and the reason the administrator gave (only the author sees it, and it goes away if the content is restored). The reason is therefore written for the author to read.
 - **Who can:** only active administrators holding the `remove_foodpost` / `remove_postcomment` permission. The Administrators group gets both automatically, and existing groups are updated after `migrate`. Students cannot remove anyone's content, and posts and comments cannot be edited or deleted in the admin.
 
 Run `python manage.py migrate` to add the removal fields.
