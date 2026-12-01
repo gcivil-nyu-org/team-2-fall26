@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -115,4 +115,65 @@ test('explains what the career filter includes', async () => {
   vi.mocked(api).mockResolvedValue(result)
   render(<MemoryRouter initialEntries={['/events?career=true']}><EventsPage /></MemoryRouter>)
   expect(await screen.findByText(/titles mention careers, resumes, internships/)).toBeInTheDocument()
+})
+
+describe('inviting a friend to an event (#25)', () => {
+  const upcoming = { ...event, starts_at: new Date(Date.now() + 86_400_000).toISOString(), ends_at: new Date(Date.now() + 90_000_000).toISOString(), is_saved: false }
+  const kim = { id: 4, email: 'kim@nyu.edu', first_name: 'Kim', last_name: '' }
+
+  function renderDetail(detail, friends = [kim]) {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === '/social/friends/') return { friends }
+      if (path.endsWith('/invite/')) return { message: { id: 1 }, saved: true }
+      return { event: detail }
+    })
+    return render(<MemoryRouter initialEntries={['/events/1']}><Routes>
+      <Route path="/events/:eventId" element={<EventDetailPage />} />
+    </Routes></MemoryRouter>)
+  }
+
+  test('sends the invite with a note and saves the event to your calendar', async () => {
+    const user = userEvent.setup()
+    renderDetail(upcoming)
+    await user.click(await screen.findByRole('button', { name: 'Invite a friend' }))
+    await user.selectOptions(await screen.findByLabelText('Invite'), '4')
+    await user.type(screen.getByLabelText(/Note/), 'Want to go?')
+    await user.click(screen.getByRole('button', { name: 'Send invite' }))
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/events/1/invite/', { method: 'POST', body: { friend_id: 4, note: 'Want to go?' } })
+    expect(await screen.findByText('Invited Kim. The event is also on your calendar.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open conversation' })).toHaveAttribute('href', '/messages/4')
+    expect(screen.getByRole('button', { name: 'Remove from calendar' })).toBeInTheDocument()
+  })
+
+  test('shows the error when the invite fails', async () => {
+    const user = userEvent.setup()
+    renderDetail(upcoming)
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === '/social/friends/') return { friends: [kim] }
+      if (path.endsWith('/invite/')) throw Object.assign(new Error('Bad'), { errors: { friend_id: ['Choose a friend to invite.'] } })
+      return { event: upcoming }
+    })
+    await user.click(await screen.findByRole('button', { name: 'Invite a friend' }))
+    await user.selectOptions(await screen.findByLabelText('Invite'), '4')
+    await user.click(screen.getByRole('button', { name: 'Send invite' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a friend to invite.')
+  })
+
+  test('points you to Friends when you have none', async () => {
+    const user = userEvent.setup()
+    renderDetail(upcoming, [])
+    await user.click(await screen.findByRole('button', { name: 'Invite a friend' }))
+    expect(await screen.findByText('Add a friend to invite them to events.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Find friends' })).toHaveAttribute('href', '/friends')
+  })
+
+  test('is not offered for cancelled or past events', async () => {
+    renderDetail({ ...upcoming, status: 'cancelled' })
+    await screen.findByRole('heading', { name: 'Career workshop' })
+    expect(screen.queryByRole('button', { name: 'Invite a friend' })).not.toBeInTheDocument()
+    cleanup()
+    renderDetail({ ...upcoming, starts_at: '2026-01-01T15:00:00Z' })
+    await screen.findByRole('heading', { name: 'Career workshop' })
+    expect(screen.queryByRole('button', { name: 'Invite a friend' })).not.toBeInTheDocument()
+  })
 })

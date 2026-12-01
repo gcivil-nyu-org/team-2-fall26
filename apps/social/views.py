@@ -317,6 +317,25 @@ def _shared_post_payload(message, viewer):
     return {'available': True, **details}
 
 
+def _shared_event_payload(message, viewer):
+    # #25: the NYU event a message invites the friend to, or None. The event
+    # is described as the events page shows it, with is_saved for whoever is
+    # viewing the conversation, so the invited friend can save it from here.
+    if not message.shares_event:
+        return None
+    event = message.shared_event
+    if event is None:
+        return {'available': False}
+    from apps.events.models import SavedEvent
+    from apps.events.views import payload
+
+    return {
+        'available': True,
+        **payload(event),
+        'is_saved': SavedEvent.objects.filter(owner=viewer, event=event).exists(),
+    }
+
+
 def _message_payload(message, viewer):
     sender = message.sender
     return {
@@ -327,6 +346,7 @@ def _message_payload(message, viewer):
         'created_at': message.created_at.isoformat(),
         'is_mine': message.sender_id == viewer.pk,
         'shared_post': _shared_post_payload(message, viewer),
+        'shared_event': _shared_event_payload(message, viewer),
     }
 
 
@@ -354,7 +374,8 @@ def conversation_view(request, pk):
             DirectMessage.objects.filter(
                 models.Q(sender=request.user, recipient=friend) |
                 models.Q(sender=friend, recipient=request.user)
-            ).select_related('sender', 'shared_post__author').order_by('created_at', 'pk')
+            ).select_related('sender', 'shared_post__author', 'shared_event')
+            .prefetch_related('shared_event__categories').order_by('created_at', 'pk')
         )
         return JsonResponse({
             'friend': _user_summary(friend),

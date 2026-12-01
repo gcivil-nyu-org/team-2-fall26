@@ -240,3 +240,69 @@ describe('shared food posts in a conversation (#22)', () => {
     expect(screen.getByText('Try this')).toBeInTheDocument()
   })
 })
+
+describe('event invites in a conversation (#25)', () => {
+  const future = new Date(Date.now() + 3 * 86_400_000).toISOString()
+  const invite = {
+    available: true, id: 5, title: 'Career workshop', starts_at: future, ends_at: future, location: 'Kimmel 405',
+    host: 'Career Hub', status: 'confirmed', categories: [], is_career: true, is_saved: false, source_url: 'https://engage.nyu.edu/event/5',
+  }
+  const message = (sharedEvent, body = 'Want to go?') => ({ id: 1, sender_name: 'Sam Lee', body, is_mine: false, created_at: '2026-11-04T15:00:00Z', shared_post: null, shared_event: sharedEvent })
+
+  function renderThreadWithInvite(messages) {
+    vi.mocked(realApi).mockImplementation(async (path) => {
+      if (path === '/events/5/save/') return { saved: true }
+      return { friend: sam, messages }
+    })
+    return render(<MemoryRouter initialEntries={['/messages/2']}>
+      <Routes>
+        <Route path="/messages/:userId" element={<ConversationPage />} />
+        <Route path="/events/:eventId" element={<h1>Event page</h1>} />
+      </Routes>
+    </MemoryRouter>)
+  }
+
+  test('shows the invited event with its details and the note', async () => {
+    renderThreadWithInvite([message(invite)])
+    const title = await screen.findByRole('link', { name: 'Open event: Career workshop' })
+    expect(title).toHaveAttribute('href', '/events/5')
+    const card = title.closest('.shared-event')
+    expect(card).toHaveTextContent('Event invite')
+    expect(card).toHaveTextContent('Kimmel 405')
+    expect(card).toHaveTextContent('Hosted by Career Hub')
+    expect(screen.getByText('Want to go?')).toBeInTheDocument()
+  })
+
+  test('the invited friend can save the event to their calendar', async () => {
+    const user = userEvent.setup()
+    renderThreadWithInvite([message(invite)])
+    await user.click(await screen.findByRole('button', { name: 'Save to calendar' }))
+    expect(vi.mocked(realApi)).toHaveBeenCalledWith('/events/5/save/', { method: 'PUT' })
+    expect(await screen.findByRole('button', { name: 'Remove from calendar' })).toBeInTheDocument()
+  })
+
+  test('opening the event goes to its page', async () => {
+    renderThreadWithInvite([message(invite, '')])
+    await userEvent.click(await screen.findByRole('link', { name: 'Open event: Career workshop' }))
+    expect(await screen.findByRole('heading', { name: 'Event page' })).toBeInTheDocument()
+  })
+
+  test('a cancelled event says so and cannot be saved', async () => {
+    renderThreadWithInvite([message({ ...invite, status: 'cancelled' })])
+    expect(await screen.findByText('This event has been cancelled.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save to calendar' })).not.toBeInTheDocument()
+  })
+
+  test('an event that already started cannot be saved', async () => {
+    renderThreadWithInvite([message({ ...invite, starts_at: '2026-01-01T15:00:00Z' })])
+    expect(await screen.findByText('This event has already started.')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Save to calendar' })).not.toBeInTheDocument()
+  })
+
+  test('an event that no longer exists says it is unavailable', async () => {
+    renderThreadWithInvite([message({ available: false }, 'Still keen?')])
+    expect(await screen.findByText('This event is no longer available.')).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Open event/ })).not.toBeInTheDocument()
+    expect(screen.getByText('Still keen?')).toBeInTheDocument()
+  })
+})

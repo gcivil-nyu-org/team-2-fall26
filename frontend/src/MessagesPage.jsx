@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { ArrowLeft, MapPin, MessageCircle, Send, Star, Utensils } from 'lucide-react'
+import { ArrowLeft, CalendarDays, MapPin, MessageCircle, Send, Star, Utensils } from 'lucide-react'
 
 import { api, formatDate } from './api'
 import { badgeText, refreshAlerts } from './alerts'
 import { displayName, initial } from './friends'
 import AvatarImage from './AvatarImage'
+import { SaveEventButton, isUpcoming } from './EventsPage'
 
 function ErrorNotice({ text, retry }) {
   return <div className="study-notice study-notice--error" role="alert">
@@ -39,6 +40,27 @@ function SharedPost({ post }) {
       Posted by {displayName(post.author)}
     </span>
   </Link>
+}
+
+// #25: an NYU event a friend invited you to. Saving it puts it on your own
+// calendar, so you can both go.
+function SharedEvent({ event }) {
+  if (!event.available) {
+    return <div className="shared-post shared-post--unavailable"><CalendarDays size={15} aria-hidden="true" /> This event is no longer available.</div>
+  }
+  const upcoming = isUpcoming(event)
+  return <div className="shared-post shared-event">
+    <span className="shared-post__kicker"><CalendarDays size={12} aria-hidden="true" /> Event invite</span>
+    <Link className="shared-post__title" to={`/events/${event.id}`} aria-label={`Open event: ${event.title}`}>{event.title}</Link>
+    <span className="shared-post__meta">
+      <span>{formatDate(event.starts_at, true)}</span>
+      {event.location && <span><MapPin size={12} aria-hidden="true" /> {event.location}</span>}
+    </span>
+    {event.host && <span className="shared-post__author">Hosted by {event.host}</span>}
+    {event.status === 'cancelled' ? <p className="field__error">This event has been cancelled.</p>
+      : !upcoming && <p className="shared-post__author">This event has already started.</p>}
+    {(upcoming || event.is_saved) && <div className="shared-event__actions"><SaveEventButton key={`${event.id}-${event.is_saved}`} event={event} /></div>}
+  </div>
 }
 
 export function MessagesPage() {
@@ -133,6 +155,7 @@ export function ConversationPage() {
               {data.messages.length ? data.messages.map((message) => <article key={message.id} className={`conversation__message ${message.is_mine ? 'conversation__message--mine' : ''}`}>
                 <strong>{message.is_mine ? 'You' : message.sender_name}</strong>
                 {message.shared_post && <SharedPost post={message.shared_post} />}
+                {message.shared_event && <SharedEvent event={message.shared_event} />}
                 {message.body && <p>{message.body}</p>}
                 <time dateTime={message.created_at}>{formatDate(message.created_at, true)}</time>
               </article>) : <div className="empty-state"><span><MessageCircle size={22} /></span><h3>No messages yet</h3><p>Say hello to start your conversation.</p></div>}

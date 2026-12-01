@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { NavLink, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Briefcase, ExternalLink, MapPin } from 'lucide-react'
+import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom'
+import { ArrowLeft, Briefcase, ExternalLink, MapPin, Send, UserPlus } from 'lucide-react'
 import { api, formatDate } from './api'
+import { displayName } from './friends'
 
-function SaveEventButton({ event }) {
+export function SaveEventButton({ event }) {
   const [saved, setSaved] = useState(event.is_saved)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -19,6 +20,87 @@ function SaveEventButton({ event }) {
 // #24: marks career development events in the list and on the event page.
 function CareerBadge() {
   return <span className="status-pill event-career-badge"><Briefcase size={12} aria-hidden="true" /> Career</span>
+}
+
+export function isUpcoming(event) {
+  return event.status === 'confirmed' && Date.parse(event.starts_at) > Date.now()
+}
+
+// #25: invite a friend to an event. The invite is sent as a message in your
+// conversation with them, and the event is saved to your calendar too.
+function InvitePanel({ event, onInvited, onClose }) {
+  const [friends, setFriends] = useState(null)
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [friendId, setFriendId] = useState('')
+  const [note, setNote] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState('')
+  const [invited, setInvited] = useState(null)
+
+  useEffect(() => {
+    let active = true
+    setFriends(null)
+    setLoadError('')
+    api('/social/friends/').then((result) => { if (active) setFriends(result.friends) })
+      .catch((err) => { if (active) setLoadError(err.message) })
+    return () => { active = false }
+  }, [attempt])
+
+  async function invite(submitEvent) {
+    submitEvent.preventDefault()
+    if (!friendId || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await api(`/events/${event.id}/invite/`, { method: 'POST', body: { friend_id: Number(friendId), note: note.trim() } })
+      setInvited(friends.find((friend) => String(friend.id) === friendId))
+      onInvited()
+    } catch (err) {
+      setError(err.errors?.friend_id?.[0] || err.errors?.note?.[0] || err.message)
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return <section className="event-invite" aria-label={`Invite a friend to ${event.title}`}>
+    {loadError ? <LoadError error={loadError} retry={() => setAttempt((value) => value + 1)} />
+      : friends === null ? <p role="status">Loading your friends…</p>
+        : invited ? <div className="study-notice study-notice--success" role="status">
+          <p>Invited {displayName(invited)}. The event is also on your calendar.</p>
+          <div className="event-invite__actions">
+            <Link className="button button--soft button--small" to={`/messages/${invited.id}`}>Open conversation</Link>
+            <button type="button" className="button button--secondary button--small" onClick={onClose}>Done</button>
+          </div>
+        </div>
+          : !friends.length ? <div className="event-invite__empty">
+            <p>Add a friend to invite them to events.</p>
+            <div className="event-invite__actions">
+              <Link className="button button--soft button--small" to="/friends">Find friends</Link>
+              <button type="button" className="button button--secondary button--small" onClick={onClose}>Cancel</button>
+            </div>
+          </div>
+            : <form onSubmit={invite}>
+              <label className="field">
+                <span className="field__label">Invite</span>
+                <select value={friendId} disabled={sending} onChange={(changeEvent) => { setFriendId(changeEvent.target.value); setError('') }}>
+                  <option value="">Choose a friend</option>
+                  {friends.map((friend) => <option key={friend.id} value={friend.id}>{displayName(friend)}</option>)}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label">Note<small>Optional</small></span>
+                <textarea value={note} rows={2} maxLength={2000} disabled={sending} placeholder="Want to go together?"
+                  onChange={(changeEvent) => { setNote(changeEvent.target.value); setError('') }} />
+              </label>
+              <p className="event-feed-note">We’ll send this as a message and add the event to your calendar.</p>
+              {error && <p className="field__error" role="alert">{error}</p>}
+              <div className="event-invite__actions">
+                <button className="button button--primary button--small" type="submit" disabled={!friendId || sending}><Send size={14} /> {sending ? 'Sending…' : 'Send invite'}</button>
+                <button type="button" className="button button--secondary button--small" onClick={onClose} disabled={sending}>Cancel</button>
+              </div>
+            </form>}
+  </section>
 }
 
 function LoadError({ error, retry }) {
@@ -102,9 +184,11 @@ export function EventDetailPage() {
   const [event, setEvent] = useState(null)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [inviting, setInviting] = useState(false)
   useEffect(() => {
     let active = true
     setEvent(null)
+    setInviting(false)
     setError('')
     api(`/events/${eventId}/`).then((result) => { if (active) setEvent(result.event) })
       .catch((err) => { if (active) setError(err.status === 404 ? 'This event could not be found.' : err.message) })
@@ -119,6 +203,9 @@ export function EventDetailPage() {
       <p><strong>Location:</strong> {event.location || 'See Engage for location'}</p><p><strong>Host:</strong> {event.host || 'NYU Engage'}</p>
       <p className="event-categories">{event.categories.join(' · ')}</p>
       <SaveEventButton key={`${event.id}-${event.is_saved}`} event={event} />
+      {isUpcoming(event) && (inviting
+        ? <InvitePanel event={event} onInvited={() => setEvent((current) => ({ ...current, is_saved: true }))} onClose={() => setInviting(false)} />
+        : <button type="button" className="button button--secondary event-invite__toggle" onClick={() => setInviting(true)}><UserPlus size={16} /> Invite a friend</button>)}
       <NavLink to="/calendar">View personal calendar</NavLink>
       <div className="event-description">{event.description || 'See the original event for details.'}</div>
       <a className="button button--primary" href={event.source_url} target="_blank" rel="noreferrer">View on NYU Engage <ExternalLink size={16} /></a>
