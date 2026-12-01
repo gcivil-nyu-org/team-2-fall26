@@ -5,6 +5,7 @@ import { ArrowLeft, Check, MessageCircle, UserPlus, UserX, X } from 'lucide-reac
 import { api } from './api'
 import { refreshAlerts } from './alerts'
 import { displayName, initial } from './friends'
+import AvatarImage from './AvatarImage'
 
 function FriendsHeader({ title, subtitle }) {
   return <header className="page-header">
@@ -18,7 +19,7 @@ function LoadError({ message, retry }) {
 
 function PersonRow({ user, children }) {
   return <div className="friend-row">
-    <div className="avatar">{user.profile_picture ? <img src={user.profile_picture} alt="" /> : initial(user)}</div>
+    <div className="avatar"><AvatarImage src={user.profile_picture} fallback={initial(user)} /></div>
     <div className="friend-row__copy">
       <strong>{displayName(user)}</strong>
       {user.email && <small>{user.email}</small>}
@@ -53,7 +54,7 @@ function FriendRow({ friend, onRemoved }) {
 
   return <div className="friend-row">
     <Link to={`/friends/${friend.friendship_id}`} className="friend-row__link" aria-label={`View ${displayName(friend)}'s profile`}>
-      <div className="avatar">{friend.profile_picture ? <img src={friend.profile_picture} alt="" /> : initial(friend)}</div>
+      <div className="avatar"><AvatarImage src={friend.profile_picture} fallback={initial(friend)} /></div>
       <div className="friend-row__copy">
         <strong>{displayName(friend)}</strong>
         {friend.is_new && <span className="new-pill">Accepted your request</span>}
@@ -231,7 +232,7 @@ export function FriendProfilePage() {
     {loading ? <p role="status">Loading profile…</p>
       : error ? <LoadError message={error} retry={() => setAttempt((value) => value + 1)} />
         : friend && <section className="panel friend-profile">
-          <div className="avatar avatar--large">{friend.profile_picture ? <img src={friend.profile_picture} alt="" /> : initial(friend)}</div>
+          <div className="avatar avatar--large"><AvatarImage src={friend.profile_picture} fallback={initial(friend)} /></div>
           <h1>{displayName(friend)}</h1>
           {friend.email && <p className="friend-profile__email">{friend.email}</p>}
           {friend.bio && <p className="friend-profile__bio">{friend.bio}</p>}
