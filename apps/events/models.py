@@ -23,6 +23,8 @@ class Event(models.Model):
     host = models.CharField(max_length=500, blank=True)
     status = models.CharField(max_length=20)
     categories = models.ManyToManyField(EventCategory, blank=True)
+    # #24: set on import from the title and categories (see engage.is_career_event).
+    is_career = models.BooleanField(default=False, db_index=True)
     last_seen_at = models.DateTimeField()
 
     class Meta:
