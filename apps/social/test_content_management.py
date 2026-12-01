@@ -115,6 +115,42 @@ class ViewingTests(ContentManagementTestCase):
         self.assertEqual(ordered[0], self.ramen.pk)
 
 
+class PostDiscussionTests(ContentManagementTestCase):
+    def link_for(self, post):
+        row = next(r for r in self.client.get(self.posts).context['cl'].result_list if r.pk == post.pk)
+        return row, self.posts_comments_link(row)
+
+    def posts_comments_link(self, row):
+        admin_instance = self.client.get(self.posts).context['cl'].model_admin
+        return str(admin_instance.comments_link(row))
+
+    def test_a_post_links_to_its_comments(self):
+        row, html = self.link_for(self.pizza)
+        self.assertEqual(row._comment_count, 3)  # nice, the gone account's and the removed one
+        self.assertIn(f'?post__id__exact={self.pizza.pk}', html)
+
+    def test_the_link_lists_only_that_posts_comments(self):
+        ids = self.listed(self.comments, f'?post__id__exact={self.pizza.pk}')
+        self.assertEqual(set(ids), {self.nice.pk, self.gone_comment.pk, self.removed_comment.pk})
+        self.assertEqual(self.listed(self.comments, f'?post__id__exact={self.ramen.pk}'), [self.rude.pk])
+
+    def test_a_post_without_comments_shows_zero_and_no_link(self):
+        FoodPost.objects.create(author=self.kim, place_name='Quiet Cafe', description='Calm')
+        quiet = FoodPost.objects.get(place_name='Quiet Cafe')
+        row, html = self.link_for(quiet)
+        self.assertEqual(html, '0')
+
+    def test_the_comment_count_can_be_sorted(self):
+        column = list(self.client.get(self.posts).context['cl'].list_display).index('comments_link')
+        self.assertEqual(self.listed(self.posts, f'?o=-{column}')[0], self.pizza.pk)
+
+    def test_the_link_needs_the_same_permission_as_the_comment_list(self):
+        staff = make_user('posts-only@nyu.edu', is_staff=True)
+        staff.user_permissions.set(Permission.objects.filter(codename='view_foodpost'))
+        client = self.signed_in_as(staff)
+        self.assertEqual(client.get(self.comments + f'?post__id__exact={self.pizza.pk}').status_code, 403)
+
+
 class FilterTests(ContentManagementTestCase):
     def test_post_status_filter(self):
         self.assertEqual(set(self.listed(self.posts, '?status=visible')), {self.pizza.pk, self.ramen.pk})

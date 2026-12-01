@@ -251,7 +251,7 @@ class RemovalAdminMixin:
 class FoodPostAdmin(RemovalAdminMixin, admin.ModelAdmin):
     noun = 'post'
     remove_codename = 'remove_foodpost'
-    list_display = ['place_name', 'author', 'cuisine', 'rating', 'created_at', 'report_count', 'status']
+    list_display = ['place_name', 'author', 'cuisine', 'rating', 'created_at', 'comments_link', 'report_count', 'status']
     list_filter = [StatusFilter, ReportedFilter, 'cuisine', 'rating', 'created_at']
     list_select_related = ['author', 'removed_by']
     search_fields = [
@@ -272,6 +272,15 @@ class FoodPostAdmin(RemovalAdminMixin, admin.ModelAdmin):
     def describe(self, post):
         return {'title': post.place_name, 'author': post.author.email, 'text': post.description}
 
+    @admin.display(description='Comments', ordering='_comment_count')
+    def comments_link(self, post):
+        # Jump to this post's comments, so a post and its discussion are
+        # reviewed together.
+        if not post._comment_count:
+            return 0
+        url = reverse('admin:social_postcomment_changelist') + f'?post__id__exact={post.pk}'
+        return format_html('<a href="{}">{}</a>', url, post._comment_count)
+
     def visible(self):
         return FoodPost.objects.community()
 
@@ -279,7 +288,9 @@ class FoodPostAdmin(RemovalAdminMixin, admin.ModelAdmin):
         return '' if post.author.is_active else 'account deactivated'
 
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('author').annotate(_report_count=models.Count('reports', distinct=True))
+        return super().get_queryset(request).select_related('author').annotate(
+            _report_count=models.Count('reports', distinct=True), _comment_count=models.Count('comments', distinct=True),
+        )
 
     @admin.action(description='Remove selected posts', permissions=['remove'])
     def remove_posts(self, request, queryset):
