@@ -1,0 +1,7 @@
+{% extends "admin/index.html" %}
+{% block content %}
+{% if perms.accounts.view_user or perms.social.view_foodpost or perms.social.view_postcomment or perms.social.view_contentreport %}
+<p id="platform-activity-link"><a href="{% url 'platform_activity' %}"><strong>Platform activity</strong></a> &ndash; users, posts, comments and reports at a glance.</p>
+{% endif %}
+{{ block.super }}
+{% endblock %}
