@@ -7,9 +7,9 @@ from urllib.error import URLError
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase
+from django.test import SimpleTestCase, TestCase
 
-from .engage import CAREER_CATEGORY, FeedError, MAX_FEED_BYTES, NoRedirects, parse_feed, sync_feed
+from .engage import CAREER_CATEGORY, FeedError, is_career_event, MAX_FEED_BYTES, NoRedirects, parse_feed, sync_feed
 from .models import Event, EventFeedState
 
 NOW = datetime(2026, 11, 16, 12, tzinfo=dt_timezone.utc)
@@ -93,6 +93,26 @@ class ImportTests(TestCase):
         self.assertEqual(EventFeedState.objects.get().last_success_at, original)
 
 
+class CareerEventTests(SimpleTestCase):
+    def test_career_categories(self):
+        self.assertTrue(is_career_event('Weekly meeting', [CAREER_CATEGORY]))
+        self.assertTrue(is_career_event('Weekly meeting', ['Social', 'Professional Networking']))
+        self.assertFalse(is_career_event('Weekly meeting', ['Mentorship & Advising', 'Business']))
+
+    def test_career_title_keywords(self):
+        for title in ('Healthcare Management Careers + Mini Resume Workshop', 'Résumé clinic', 'Summer internships 101',
+                      'Gordon Dyal Information Session', 'Info session with Google', 'Spring Job Fair',
+                      'LinkedIn headshots', 'Coffee chats with alumni', 'Career fair prep'):
+            with self.subTest(title=title):
+                self.assertTrue(is_career_event(title, ['Social']))
+
+    def test_words_that_only_look_like_career_words(self):
+        for title in ('Recruitment Committee Meetings', 'Resumed choir rehearsal', 'Carefree game night',
+                      'Stuck on Repeat', 'Information about the trip'):
+            with self.subTest(title=title):
+                self.assertFalse(is_career_event(title, ['Social']))
+
+
 @patch('apps.events.views.timezone.now', return_value=NOW)
 class EventAPITests(TestCase):
     def setUp(self):
@@ -146,6 +166,39 @@ class EventAPITests(TestCase):
             self.assertEqual(data['events'][0]['title'], 'Career workshop')
         self.assertEqual(self.client.get('/api/events/', {'q': 'Career Hub'}).json()['count'], 2)
         self.assertEqual(self.client.get('/api/events/', {'career': 'true', 'category': 'Arts'}).json()['count'], 0)
+
+    def test_career_filter_includes_career_events_tagged_differently(self, now):
+        # #24: Engage tags many career events with other categories.
+        sync_feed(feed(
+            item('501', title='USWIB x SWIB: Resume Review + Networking', category='ThoughtfulLearning'),
+            item('502', title='BNP Paribas Markets Info Session', category='Social'),
+            item('503', title='Alumni mixer', category='Professional Networking'),
+            item('504', title='Recruitment Committee Meetings', category='Fundraising'),
+            item('505', title='Stuck on Repeat', category='Mentorship & Advising'),
+        ))
+        data = self.client.get('/api/events/', {'career': 'true'}).json()
+        self.assertEqual(
+            {event['title'] for event in data['events']},
+            {'Career workshop', 'USWIB x SWIB: Resume Review + Networking', 'BNP Paribas Markets Info Session',
+             'Alumni mixer'},
+        )
+        self.assertTrue(all(event['is_career'] for event in data['events']))
+        everything = {event['title']: event['is_career'] for event in self.client.get('/api/events/').json()['events']}
+        self.assertFalse(everything['Recruitment Committee Meetings'])
+        self.assertFalse(everything['Stuck on Repeat'])
+        self.assertFalse(everything['Art tour'])
+
+    def test_detail_says_whether_an_event_is_career(self, now):
+        career = Event.objects.get(source_id='123')
+        art = Event.objects.get(source_id='456')
+        self.assertTrue(self.client.get(f'/api/events/{career.pk}/').json()['event']['is_career'])
+        self.assertFalse(self.client.get(f'/api/events/{art.pk}/').json()['event']['is_career'])
+
+    def test_resync_updates_career_flag_when_an_event_changes(self, now):
+        sync_feed(feed(item('456', title='Art tour and portfolio networking', category='Arts')))
+        self.assertTrue(Event.objects.get(source_id='456').is_career)
+        sync_feed(feed(item('456', title='Art tour', category='Arts')))
+        self.assertFalse(Event.objects.get(source_id='456').is_career)
 
     def test_date_filter_uses_eastern_day_not_utc_day(self, now):
         # End is Nov 17 UTC, but both start/end occur on Nov 16 Eastern.
@@ -236,3 +289,17 @@ class SaveEventTests(TestCase):
         self.assertEqual(self.client.put(self.url).status_code, 400)
         self.client.logout()
         self.assertEqual(self.client.put(self.url).status_code, 401)
+
+
+class CareerBackfillTests(TestCase):
+    def test_migration_marks_events_imported_before_the_career_flag(self):
+        from importlib import import_module
+
+        from django.apps import apps
+
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(item(), item('456', title='Art tour', category='Arts'),
+                           item('457', title='Resume review', category='Arts')))
+        Event.objects.update(is_career=False)
+        import_module('apps.events.migrations.0003_event_is_career').mark_career_events(apps, None)
+        self.assertEqual(set(Event.objects.filter(is_career=True).values_list('source_id', flat=True)), {'123', '457'})
