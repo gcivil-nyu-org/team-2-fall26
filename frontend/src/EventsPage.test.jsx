@@ -90,3 +90,29 @@ test('saves an upcoming event and confirms it before offering removal', async ()
   expect(api).toHaveBeenLastCalledWith('/events/1/save/', { method: 'DELETE' })
   expect(await screen.findByRole('button', { name: 'Save to calendar' })).toBeInTheDocument()
 })
+
+test('marks career events with a Career badge in the list', async () => {
+  vi.mocked(api).mockResolvedValue({ ...result, count: 2, events: [
+    { ...event, is_career: true },
+    { ...event, id: 2, title: 'Art tour', categories: ['Arts'], is_career: false },
+  ] })
+  renderList()
+  const career = (await screen.findByRole('heading', { name: 'Career workshop' })).closest('article')
+  const art = screen.getByRole('heading', { name: 'Art tour' }).closest('article')
+  expect(career).toHaveTextContent('Career')
+  expect(career.querySelector('.event-career-badge')).not.toBeNull()
+  expect(art.querySelector('.event-career-badge')).toBeNull()
+})
+
+test('marks a career event on its detail page', async () => {
+  vi.mocked(api).mockResolvedValue({ event: { ...event, is_career: true } })
+  const { container } = render(<MemoryRouter initialEntries={['/events/1']}><Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes></MemoryRouter>)
+  await screen.findByRole('heading', { name: 'Career workshop' })
+  expect(container.querySelector('.event-career-badge')).toHaveTextContent('Career')
+})
+
+test('explains what the career filter includes', async () => {
+  vi.mocked(api).mockResolvedValue(result)
+  render(<MemoryRouter initialEntries={['/events?career=true']}><EventsPage /></MemoryRouter>)
+  expect(await screen.findByText(/titles mention careers, resumes, internships/)).toBeInTheDocument()
+})

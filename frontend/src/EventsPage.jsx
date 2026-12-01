@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { NavLink, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, ExternalLink, MapPin } from 'lucide-react'
+import { ArrowLeft, Briefcase, ExternalLink, MapPin } from 'lucide-react'
 import { api, formatDate } from './api'
 
 function SaveEventButton({ event }) {
@@ -14,6 +14,11 @@ function SaveEventButton({ event }) {
     finally { setBusy(false) }
   }
   return <div><button className="button button--secondary" disabled={busy || (!saved && (event.status !== 'confirmed' || Date.parse(event.starts_at) <= Date.now()))} aria-pressed={Boolean(saved)} onClick={toggle}>{saved ? 'Remove from calendar' : 'Save to calendar'}</button>{error && <p role="alert">{error}</p>}</div>
+}
+
+// #24: marks career development events in the list and on the event page.
+function CareerBadge() {
+  return <span className="status-pill event-career-badge"><Briefcase size={12} aria-hidden="true" /> Career</span>
 }
 
 function LoadError({ error, retry }) {
@@ -72,12 +77,13 @@ export function EventsPage() {
     {error && <LoadError error={error} retry={() => setAttempt((value) => value + 1)} />}
     {!loading && !error && data && <>
       <p className="event-feed-note">{data.last_synced_at ? `Last refreshed ${formatDate(data.last_synced_at, true)}. ` : 'Events have not been imported yet. '}{data.stale && data.last_synced_at && 'This list may be out of date. '}The public feed covers a limited date range; check Engage for more events.</p>
-      {params.get('career') === 'true' && <p className="event-feed-note">Showing events tagged Professional &amp; Career Development on Engage. Other career events may appear under different categories.</p>}
+      {params.get('career') === 'true' && <p className="event-feed-note">Showing events tagged Professional &amp; Career Development or Professional Networking on Engage, plus events whose titles mention careers, resumes, internships, networking, info sessions, job fairs, LinkedIn or coffee chats. Some career events may still be missed.</p>}
       <p role="status">{data.count} {data.count === 1 ? 'event' : 'events'} found</p>
       <p className="event-feed-note">Only events that haven’t started yet are shown, soonest first.</p>
       {!data.events.length && <div className="empty-state panel"><h3>No upcoming events found</h3><p>Try different filters or check NYU Engage.</p></div>}
       <section className="event-grid" aria-label="NYU events">{data.events.map((event) => <article className="panel event-card" key={event.id}>
         <p className="kicker">{formatDate(event.starts_at, true)}</p>
+        {event.is_career && <CareerBadge />}
         <h2><NavLink to={`/events/${event.id}`}>{event.title}</NavLink></h2>
         <p>Ends {formatDate(event.ends_at, true)}</p>
         <SaveEventButton key={`${event.id}-${event.is_saved}`} event={event} />
@@ -107,7 +113,7 @@ export function EventDetailPage() {
   return <>
     <NavLink className="back-link" to="/events"><ArrowLeft size={16} /> All events</NavLink>
     {error ? <LoadError error={error} retry={() => setAttempt((value) => value + 1)} /> : !event ? <p role="status">Loading event…</p> : <article className="panel event-detail">
-      <p className="kicker">NYU Engage</p><h1>{event.title}</h1>
+      <p className="kicker">NYU Engage</p>{event.is_career && <CareerBadge />}<h1>{event.title}</h1>
       {event.status === 'cancelled' && <p className="study-notice study-notice--error" role="alert">This event has been cancelled.</p>}
       <p><strong>Starts:</strong> {formatDate(event.starts_at, true)}</p><p><strong>Ends:</strong> {formatDate(event.ends_at, true)}</p>
       <p><strong>Location:</strong> {event.location || 'See Engage for location'}</p><p><strong>Host:</strong> {event.host || 'NYU Engage'}</p>
