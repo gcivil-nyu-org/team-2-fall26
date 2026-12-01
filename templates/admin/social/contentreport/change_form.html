@@ -1,0 +1,16 @@
+{% extends "admin/change_form.html" %}
+{% block object-tools-items %}
+{% if original %}
+  {% if can_review %}
+    {% if original.is_reviewed %}
+    <li><form method="post" action="{{ reopen_url }}" style="display:inline">{% csrf_token %}<button type="submit" class="button">Reopen report</button></form></li>
+    {% else %}
+    <li><form method="post" action="{{ review_url }}" style="display:inline">{% csrf_token %}<button type="submit" class="button default">Mark as reviewed</button></form></li>
+    {% endif %}
+  {% endif %}
+  {% if remove_content_url %}
+  <li><a href="{{ remove_content_url }}" class="deletelink">{{ remove_content_label }}</a></li>
+  {% endif %}
+{% endif %}
+{{ block.super }}
+{% endblock %}

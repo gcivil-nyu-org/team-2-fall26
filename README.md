@@ -338,9 +338,21 @@ Administrators remove community posts and comments that break the guidelines fro
 - **Community visibility:** a removed post disappears from the feed, its page, saved lists, likes, reports and shares (a shared card shows "no longer available"). A removed comment disappears from its post and from the post's comment count. Nothing is deleted, so either can be restored with "Restore selected ..." / "Restore post" / "Restore comment". Removing a post hides its comments too. The author cannot delete or edit a removed post, so the record stays.
 - **Record:** each post or comment stores who removed it, when and why, and its History in the admin lists every removal and restore.
 - **The author is told:** for 30 days after a removal, the author sees a notice on the Food feed naming the post or comment and the reason the administrator gave (only the author sees it, and it goes away if the content is restored). The reason is therefore written for the author to read.
+- **Reports:** removing a post or comment marks its open reports as reviewed (by the administrator who removed it) and says so in each report's History. Restoring does not reopen them; use "Reopen" if needed (#56).
 - **Who can:** only active administrators holding the `remove_foodpost` / `remove_postcomment` permission. The Administrators group gets both automatically, and existing groups are updated after `migrate`. Students cannot remove anyone's content, and posts and comments cannot be edited or deleted in the admin.
 
 Run `python manage.py migrate` to add the removal fields.
+
+## Reviewing reported content (#56)
+
+Students report posts and comments from the community (#67). Administrators review them in the Django admin under **Social > Content reports**.
+
+- **The queue:** every report lists the reported post or comment, who wrote it, the reason, who reported it, how many students reported the same content, its review status (Open or Reviewed) and whether the content is still visible or was removed. Open reports come first, then the newest. Filter by review status, post or comment, reason and date; search by reporter, author or text.
+- **A report's page** shows the reason and the reporter's details, the full post or comment (a comment shows the post it is on), who posted it, and links to "View on site" (the community page) and "Review in admin" (the content's own admin page). Administrators who can remove content also get a "Remove this post/comment" button (#57).
+- **Mark as reviewed:** select reports and choose "Mark selected reports as reviewed", or use the button on a report's page. It records who reviewed it and when, and is written to the report's History. "Reopen" undoes it. Reviewing never changes or hides the content, and students never see review status. Removing the content (#57) also closes its open reports. A comment on a removed post shows "Hidden (post removed)".
+- **Who can:** only active administrators. Viewing needs `view_contentreport` and marking needs `review_contentreport`; the Administrators group holds both (existing groups are updated after `migrate`). Students cannot see reports. Reports cannot be added, edited or deleted in the admin.
+
+Run `python manage.py migrate` to add the review fields.
 
 ## Database
 
