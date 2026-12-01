@@ -337,6 +337,17 @@ Administrators remove community posts and comments that break the guidelines fro
 
 Run `python manage.py migrate` to add the removal fields.
 
+## Reviewing reported content (#56)
+
+Students report posts and comments from the community (#67). Administrators review them in the Django admin under **Social > Content reports**.
+
+- **The queue:** every report lists the reported post or comment, who wrote it, the reason, who reported it, how many students reported the same content, its review status (Open or Reviewed) and whether the content is still visible or was removed. Open reports come first, then the newest. Filter by review status, post or comment, reason and date; search by reporter, author or text.
+- **A report's page** shows the reason and the reporter's details, the full post or comment (a comment shows the post it is on), who posted it, and links to "View on site" (the community page) and "Review in admin" (the content's own admin page). Administrators who can remove content also get a "Remove this post/comment" button (#57).
+- **Mark as reviewed:** select reports and choose "Mark selected reports as reviewed", or use the button on a report's page. It records who reviewed it and when, and is written to the report's History. "Reopen" undoes it. Reviewing never changes or hides the content, and students never see review status.
+- **Who can:** only active administrators. Viewing needs `view_contentreport` and marking needs `review_contentreport`; the Administrators group holds both (existing groups are updated after `migrate`). Students cannot see reports. Reports cannot be added, edited or deleted in the admin.
+
+Run `python manage.py migrate` to add the review fields.
+
 ## Database
 
 Defaults to SQLite, no setup required. To use Postgres instead (e.g. for AWS RDS), set these in `.env`:

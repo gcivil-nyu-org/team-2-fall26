@@ -779,12 +779,16 @@ class ReportQueueTests(CommentModerationTestCase):
         self.comment_report = ContentReport.objects.create(reporter=self.kim, comment=self.rude, reason='harassment')
         self.reports = reverse('admin:social_contentreport_changelist')
 
-    def test_each_report_links_to_the_content_to_review_and_remove(self):
-        page = self.client.get(self.reports)
-        self.assertContains(page, self.change_url(self.bad))
-        self.assertContains(page, self.comment_change_url(self.rude))
-        self.assertContains(page, 'Review and remove')
-        self.assertContains(page, 'Visible')
+    def test_each_report_links_to_the_content_and_offers_removal(self):
+        post_page = self.client.get(reverse('admin:social_contentreport_change', args=[self.post_report.pk]))
+        self.assertContains(post_page, self.change_url(self.bad))
+        self.assertContains(post_page, self.remove_url(self.bad))
+        self.assertContains(post_page, 'Remove this post')
+        comment_page = self.client.get(reverse('admin:social_contentreport_change', args=[self.comment_report.pk]))
+        self.assertContains(comment_page, self.comment_change_url(self.rude))
+        self.assertContains(comment_page, self.comment_remove_url(self.rude))
+        self.assertContains(comment_page, 'Remove this comment')
+        self.assertContains(self.client.get(self.reports), 'Visible')
 
     def test_a_report_shows_when_its_content_was_removed_and_stays_listed(self):
         self.remove(self.bad)
@@ -797,8 +801,8 @@ class ReportQueueTests(CommentModerationTestCase):
 
     def test_an_administrator_can_follow_a_report_to_remove_the_content(self):
         client = self.signed_in_as(self.administrator())
-        page = client.get(self.reports)
-        self.assertContains(page, self.change_url(self.bad))
+        page = client.get(reverse('admin:social_contentreport_change', args=[self.post_report.pk]))
+        self.assertContains(page, self.remove_url(self.bad))
         self.confirm_removal([self.bad], 'Spam.', client=client)
         self.bad.refresh_from_db()
         self.assertTrue(self.bad.is_removed)
