@@ -38,6 +38,7 @@ class RemovalForm(forms.Form):
     # The reason is kept with the removal (#57), so there is always a record of why.
     reason = forms.CharField(
         label='Reason for removal',
+        help_text='The author is told about the removal and sees this reason, so keep it clear and professional.',
         max_length=300,
         strip=True,
         widget=forms.Textarea(attrs={'rows': 3}),

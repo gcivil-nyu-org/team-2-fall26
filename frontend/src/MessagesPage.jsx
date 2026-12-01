@@ -5,6 +5,7 @@ import { ArrowLeft, MapPin, MessageCircle, Send, Star, Utensils } from 'lucide-r
 import { api, formatDate } from './api'
 import { badgeText, refreshAlerts } from './alerts'
 import { displayName, initial } from './friends'
+import AvatarImage from './AvatarImage'
 
 function ErrorNotice({ text, retry }) {
   return <div className="study-notice study-notice--error" role="alert">
@@ -34,7 +35,7 @@ function SharedPost({ post }) {
     </span>}
     <span className="shared-post__description">{description}</span>
     <span className="shared-post__author">
-      <span className="avatar">{post.author.profile_picture ? <img src={post.author.profile_picture} alt="" /> : initial(post.author)}</span>
+      <span className="avatar"><AvatarImage src={post.author.profile_picture} fallback={initial(post.author)} /></span>
       Posted by {displayName(post.author)}
     </span>
   </Link>
@@ -64,7 +65,7 @@ export function MessagesPage() {
         <div className="panel__header"><div><p className="kicker">Your contacts</p><h2>Conversations</h2></div><span className="count-pill">{friends.length}</span></div>
         {friends.length ? <div className="friend-list">
           {friends.map((friend) => <Link key={friend.id} className="friend-row friend-row--conversation" to={`/messages/${friend.id}`} aria-label={`Open conversation with ${displayName(friend)}`}>
-            <span className="avatar">{friend.profile_picture ? <img src={friend.profile_picture} alt="" /> : initial(friend)}</span>
+            <span className="avatar"><AvatarImage src={friend.profile_picture} fallback={initial(friend)} /></span>
             <span className="friend-row__copy"><strong>{displayName(friend)}</strong>{friend.email && displayName(friend) !== friend.email && <small>{friend.email}</small>}</span>
             {friend.unread_messages > 0 && <span className="unread-pill" aria-label={`${friend.unread_messages} unread`}>{badgeText(friend.unread_messages)}</span>}
             <MessageCircle size={18} aria-hidden="true" />

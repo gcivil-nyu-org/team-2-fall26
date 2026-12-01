@@ -1,14 +1,17 @@
 import json
+from datetime import timedelta
 
 from django.contrib.admin.models import LogEntry
 from django.contrib.auth.models import Permission
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.accounts.administrators import grant_administrator_access
 from apps.accounts.models import User
 
 from .models import ContentReport, DirectMessage, FoodPost, FriendRequest, PostComment, SavedPost
+from .views import REMOVAL_NOTICE_DAYS
 
 PASSWORD = 'a-strong-test-password-2026'
 REMOVE = 'remove_posts'
@@ -806,3 +809,108 @@ class ReportQueueTests(CommentModerationTestCase):
         self.confirm_removal([self.bad], 'Spam.', client=client)
         self.bad.refresh_from_db()
         self.assertTrue(self.bad.is_removed)
+
+
+class RemovalNoticeTests(CommentModerationTestCase):
+    """Students are told when an administrator removed something they wrote."""
+
+    url = '/api/social/removed/'
+
+    def removed_for(self, user):
+        response = self.signed_in_as(user).get(self.url)
+        self.assertEqual(response.status_code, 200)
+        return response.json()['removed']
+
+    def test_nothing_is_listed_until_something_is_removed(self):
+        self.assertEqual(self.removed_for(self.sam), [])
+
+    def test_the_author_is_told_which_post_was_removed_and_why(self):
+        self.remove(self.bad, reason='It was spam.')
+        [item] = self.removed_for(self.sam)
+        self.assertEqual(item['kind'], 'post')
+        self.assertEqual(item['id'], self.bad.pk)
+        self.assertEqual(item['title'], 'Spam Place')
+        self.assertEqual(item['reason'], 'It was spam.')
+        self.assertTrue(item['removed_at'])
+
+    def test_the_author_is_told_which_comment_was_removed_and_why(self):
+        self.remove_comment(self.rude, reason='Insulting.')
+        [item] = self.removed_for(self.sam)
+        self.assertEqual((item['kind'], item['id'], item['title']), ('comment', self.rude.pk, "Katz's"))
+        self.assertEqual(item['text'], 'You are all idiots')
+        self.assertEqual(item['reason'], 'Insulting.')
+
+    def test_a_long_comment_is_shortened(self):
+        long = PostComment.objects.create(post=self.good, author=self.sam, body='x' * 500)
+        self.remove_comment(long)
+        [item] = self.removed_for(self.sam)
+        self.assertEqual(len(item['text']), 120)
+
+    def test_newest_removal_comes_first(self):
+        self.remove(self.bad)
+        self.remove_comment(self.rude)
+        self.assertEqual([item['kind'] for item in self.removed_for(self.sam)], ['comment', 'post'])
+
+    def test_only_the_author_is_told(self):
+        self.remove(self.bad)
+        self.remove_comment(self.rude)
+        for other in (self.kim, self.lee):
+            self.assertEqual(self.removed_for(other), [])
+
+    def test_other_students_content_is_never_listed(self):
+        self.remove(self.good, reason='Private reason.')
+        self.assertEqual(self.removed_for(self.sam), [])
+        self.assertNotIn(b'Private reason.', self.signed_in_as(self.sam).get(self.url).content)
+
+    def test_restoring_takes_it_off_the_list(self):
+        self.remove(self.bad)
+        self.client.post(self.restore_url(self.bad))
+        self.assertEqual(self.removed_for(self.sam), [])
+
+    def test_old_removals_stop_being_listed(self):
+        self.remove(self.bad)
+        self.remove_comment(self.rude)
+        old = timezone.now() - timedelta(days=REMOVAL_NOTICE_DAYS + 1)
+        FoodPost.objects.filter(pk=self.bad.pk).update(removed_at=old)
+        self.assertEqual([item['kind'] for item in self.removed_for(self.sam)], ['comment'])
+        PostComment.objects.filter(pk=self.rude.pk).update(removed_at=old)
+        self.assertEqual(self.removed_for(self.sam), [])
+
+    def test_content_that_was_never_removed_is_not_listed(self):
+        self.assertEqual(self.removed_for(self.kim), [])
+        self.assertEqual(self.removed_for(self.lee), [])
+
+    def test_signed_out_visitors_are_refused(self):
+        self.assertEqual(Client().get(self.url).status_code, 401)
+
+    def test_it_only_reads(self):
+        for method in ('post', 'put', 'patch', 'delete'):
+            self.assertEqual(getattr(self.signed_in_as(self.sam), method)(self.url).status_code, 405, method)
+
+    def test_the_confirmation_page_tells_the_administrator_the_author_will_see_the_reason(self):
+        response = self.start_removal([self.bad])
+        self.assertContains(response, 'The author is told and shown the reason')
+        self.assertContains(response, 'The author is told about the removal and sees this reason')
+
+
+class HiddenCommentStatusTests(CommentModerationTestCase):
+    def setUp(self):
+        super().setUp()
+        self.report = ContentReport.objects.create(reporter=self.kim, comment=self.rude, reason='harassment')
+
+    def status_of_report(self):
+        page = self.client.get(reverse('admin:social_contentreport_change', args=[self.report.pk]))
+        return page.content.decode()
+
+    def test_a_comment_on_a_removed_post_is_hidden_not_visible(self):
+        self.assertIn('Visible', self.status_of_report())
+        self.remove(self.good)
+        html = self.status_of_report()
+        self.assertIn('Hidden (post removed)', html)
+        queue = self.client.get(reverse('admin:social_contentreport_changelist'))
+        self.assertContains(queue, 'Hidden (post removed)')
+
+    def test_a_removed_comment_still_says_removed(self):
+        self.remove_comment(self.rude)
+        self.assertIn('Removed', self.status_of_report())
+        self.assertNotIn('Hidden (post removed)', self.status_of_report())
