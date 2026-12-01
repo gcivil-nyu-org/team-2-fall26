@@ -547,3 +547,61 @@ describe('due-date reminders on the dashboard (#37)', () => {
     localStorage.setItem('dismissed-deadline-reminders', '"a string"')
   })
 })
+
+describe('deleting an exam (#145)', () => {
+  const account = { id: 1, first_name: 'Rahul', last_name: 'Kumar', email: 'rahul@nyu.edu', bio: '', profile_picture: null }
+  const course = { id: 1, name: 'Algorithms', code: 'CS', semester: 'Fall 2026', assignments: [], exams: [] }
+  const midterm = { id: 7, title: 'Midterm', starts_at: '2026-12-10T19:00:00Z', location: 'Jacobs 474', course: { id: 1, name: 'Algorithms' } }
+
+  function renderCourse({ deleteExam }) {
+    let exams = [midterm]
+    vi.mocked(realApi).mockImplementation(async (url, options = {}) => {
+      if (url === '/session/') return { authenticated: true, user: account }
+      if (url === '/social/alerts/') return { friend_requests: 0, messages: 0, new_friends: 0 }
+      if (url === '/courses/1/') return { course: { ...course, exams } }
+      if (url === '/exams/7/' && options.method === 'DELETE') {
+        await deleteExam()
+        exams = []
+        return { ok: true }
+      }
+      return {}
+    })
+    render(<MemoryRouter initialEntries={['/courses/1']}><App /></MemoryRouter>)
+  }
+
+  test('asks for confirmation, then removes the exam from the course page', async () => {
+    const user = userEvent.setup()
+    renderCourse({ deleteExam: async () => {} })
+    await user.click(await screen.findByRole('button', { name: 'Delete Midterm' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('Delete “Midterm” and its study sessions?')
+    expect(vi.mocked(realApi)).not.toHaveBeenCalledWith('/exams/7/', expect.objectContaining({ method: 'DELETE' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(vi.mocked(realApi)).toHaveBeenCalledWith('/exams/7/', { method: 'DELETE' })
+    expect(await screen.findByText('No exams yet')).toBeInTheDocument()
+    expect(screen.queryByText('Midterm')).not.toBeInTheDocument()
+  })
+
+  test('cancelling keeps the exam and sends nothing', async () => {
+    const user = userEvent.setup()
+    renderCourse({ deleteExam: async () => {} })
+    await user.click(await screen.findByRole('button', { name: 'Delete Midterm' }))
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByText('Midterm')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Delete Midterm' })).toBeInTheDocument()
+    expect(vi.mocked(realApi)).not.toHaveBeenCalledWith('/exams/7/', expect.objectContaining({ method: 'DELETE' }))
+  })
+
+  test('a failed delete keeps the exam and says so', async () => {
+    const user = userEvent.setup()
+    renderCourse({ deleteExam: async () => { throw new Error('Network down') } })
+    await user.click(await screen.findByRole('button', { name: 'Delete Midterm' }))
+    await user.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t delete. Try again.')
+    expect(screen.getByText('Midterm')).toBeInTheDocument()
+  })
+
+  test('exams can still be edited from the course page', async () => {
+    renderCourse({ deleteExam: async () => {} })
+    expect(await screen.findByRole('link', { name: 'Edit Midterm' })).toHaveAttribute('href', '/exams/7/edit')
+  })
+})

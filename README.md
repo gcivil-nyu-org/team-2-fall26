@@ -276,6 +276,10 @@ Run `python manage.py migrate` after updating to apply the assignment schema cha
 Existing deadlines retain their stored instant; existing assignments
 without a deadline remain readable. New submissions must include a deadline.
 
+Exams can be deleted from the course page (**Delete** icon next to the exam, with a
+confirmation). Deleting an exam also removes the study sessions planned for it; the course
+and its other exams and assignments are unaffected (`DELETE /api/exams/<id>/`, owner only).
+
 ## Account deactivation and deletion (#36)
 
 Open **Account settings** from the sidebar (`/app/settings/account`). Both
@@ -400,6 +404,11 @@ in the applicable EB environment. Use a properly scoped EC2 instance role
 rather than embedding static AWS keys in environment properties. Flagging this the same way the SMTP setup was flagged for
 password reset: it's an infrastructure/ops task for whoever manages the EB
 environments and AWS account, not something this app's code alone can finish.
+
+**Missing photos never show as broken images (#175).** Wherever a profile photo is shown
+(sidebar, profile page, friends, messages, community feed and comments), the app falls back to
+the student's initial if the image can't be loaded. Until S3 is configured, production refuses
+new uploads with a clear message (see above); `/media/` is not served by the app in production.
 
 **Also fixed:** EB's default nginx config caps uploads at 1MB, below our 2MB
 app-level limit, which would reject a valid upload before it even reached

@@ -718,6 +718,48 @@ class CourseworkApiTests(ApiTestCase):
         self.client.logout()
         self.assertEqual(self.client.get(url).status_code, 401)
 
+    def test_delete_removes_exam_and_its_study_sessions(self):
+        exam = Exam.objects.create(
+            course=self.course, title='Midterm', starts_at=timezone.now() + timedelta(days=3),
+        )
+        sibling = Exam.objects.create(
+            course=self.course, title='Final', starts_at=timezone.now() + timedelta(days=20),
+        )
+        start = timezone.now() + timedelta(days=1)
+        StudySession.objects.create(exam=exam, starts_at=start, ends_at=start + timedelta(hours=1))
+        kept = StudySession.objects.create(exam=sibling, starts_at=start, ends_at=start + timedelta(hours=1))
+        url = reverse('api:exam', args=[exam.pk])
+
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'ok': True})
+        self.assertFalse(Exam.objects.filter(pk=exam.pk).exists())
+        self.assertFalse(StudySession.objects.filter(exam_id=exam.pk).exists())
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertTrue(StudySession.objects.filter(pk=kept.pk).exists())
+        course = self.client.get(reverse('api:course', args=[self.course.pk])).json()['course']
+        self.assertEqual([item['title'] for item in course['exams']], ['Final'])
+        upcoming = [item['title'] for item in self.client.get(reverse('api:dashboard')).json()['upcoming']]
+        self.assertIn('Final', upcoming)
+        self.assertNotIn('Midterm', upcoming)
+        self.assertTrue(Course.objects.filter(pk=self.course.pk).exists())
+
+    def test_exam_delete_is_limited_to_the_owner(self):
+        exam = Exam.objects.create(
+            course=self.course, title='Midterm', starts_at=timezone.now() + timedelta(days=3),
+        )
+        url = reverse('api:exam', args=[exam.pk])
+        other = User.objects.create_user(
+            username='other@nyu.edu', email='other@nyu.edu', password='pass12345',
+        )
+        self.client.force_login(other)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.delete(url).status_code, 401)
+        self.assertTrue(Exam.objects.filter(pk=exam.pk).exists())
+
     def test_add_exam_rejects_missing_or_invalid_fields(self):
         url = reverse('api:course_exams', args=[self.course.pk])
         response = self.json_post(url, {'title': '', 'starts_at': '', 'location': ''})

@@ -4,6 +4,7 @@ import { ArrowLeft, Bookmark, BookmarkCheck, Flag, Heart, MapPin, Search, Messag
 
 import { api, formatDate } from './api'
 import { displayName, initial } from './friends'
+import AvatarImage from './AvatarImage'
 
 const EMPTY_POST = { place_name: '', description: '', location: '', cuisine: '', rating: '' }
 // #47: long recommendations are shortened in the feed so it stays easy to
@@ -293,7 +294,7 @@ function FoodPostCard({ post, full = false, onChange }) {
     {shortened && <Link className="food-post__more" to={`/community/posts/${post.id}`} aria-label={`Read more about ${post.place_name}`}>Read more</Link>}
     <footer className="food-post__footer">
       <div className="food-post__author">
-        <div className="avatar">{post.author.profile_picture ? <img src={post.author.profile_picture} alt="" /> : initial(post.author)}</div>
+        <div className="avatar"><AvatarImage src={post.author.profile_picture} fallback={initial(post.author)} /></div>
         <span>{displayName(post.author)} · {formatDate(post.created_at, true)}</span>
       </div>
       <div className="food-post__actions">
@@ -325,7 +326,7 @@ function CommentItem({ comment }) {
   const [notice, setNotice] = useState(false)
   const label = `comment by ${displayName(comment.author)}`
   return <li className="food-comment">
-    <div className="avatar">{comment.author.profile_picture ? <img src={comment.author.profile_picture} alt="" /> : initial(comment.author)}</div>
+    <div className="avatar"><AvatarImage src={comment.author.profile_picture} fallback={initial(comment.author)} /></div>
     <div className="food-comment__body">
       <p className="food-comment__meta"><strong>{displayName(comment.author)}</strong> · {formatDate(comment.created_at, true)}</p>
       <p className="food-comment__text">{comment.body}</p>
