@@ -354,6 +354,21 @@ Students report posts and comments from the community (#67). Administrators revi
 
 Run `python manage.py migrate` to add the review fields.
 
+## Platform activity (#59)
+
+Administrators see basic platform activity at **Platform activity** on the admin home page (`/admin/activity/`). It is grouped into categories, and each one links to the matching admin list:
+
+- **Users:** student accounts (active, deactivated, joined and signed in during the period, never signed in). Super administrators also see how many administrator accounts there are.
+- **Posts** and **Comments:** how many students can see, how many were posted in the period, and how many administrators removed (#57).
+- **Reports:** open, open on posts and comments, how old the oldest open report is, reviewed, new in the period, and the period's reports by reason (#56). Open reports and reports waiting 7 days or more are marked "needs attention".
+
+Pick the last 7, 30 or 90 days at the top. The page shows counts only, never what students wrote.
+
+- **Who can:** a category appears only for administrators who may already view that data in the admin (`view_user`, `view_foodpost`, `view_postcomment`, `view_contentreport`). The Administrators group has all four, so it sees everything. Staff with none of them get "permission denied".
+- **Students:** they cannot open it; the admin sends them to its sign-in page like every other admin URL. The page is read-only.
+
+No database migration is needed.
+
 ## Platform settings (#55)
 
 Administrators manage platform-wide settings in the Django admin under **Accounts > Platform settings**. Today there is one group, the **announcement banner**: a message (up to 300 characters) shown at the top of every page for every signed-in student, in an Information or Warning style.
