@@ -332,10 +332,21 @@ class ContentReport(models.Model):
     reason = models.CharField(max_length=20, choices=Reason.choices)
     details = models.TextField(max_length=500, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # #56: an administrator marks a report reviewed once they've looked at the
+    # content. Null means it is still open. Reviewing never changes the content.
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='reviewed_content_reports',
+    )
 
     class Meta:
         # Newest first, for the review queue.
         ordering = ['-created_at', '-id']
+        permissions = [('review_contentreport', 'Can mark reported content as reviewed')]
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -362,6 +373,10 @@ class ContentReport(models.Model):
     @property
     def content_type_label(self):
         return 'Post' if self.post_id else 'Comment'
+
+    @property
+    def is_reviewed(self):
+        return self.reviewed_at is not None
 
     def __str__(self):
         return f'{self.reporter} reported {self.content_type_label.lower()} {self.post_id or self.comment_id}'

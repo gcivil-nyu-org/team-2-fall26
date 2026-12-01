@@ -16,6 +16,22 @@ from .models import Event, EventCategory, EventFeedState
 FEED_URL = 'https://engage.nyu.edu/events.rss'
 MAX_FEED_BYTES = 5 * 1024 * 1024
 CAREER_CATEGORY = 'Professional & Career Development'
+# #24: Engage's own career category misses many career events (clubs tag a
+# resume review "ThoughtfulLearning" or an employer info session "Social"), so
+# an event also counts as career if it has one of these categories or its title
+# names a clearly career-related activity. "Mentorship & Advising" and
+# "recruit" are left out: on Engage they mostly tag faith groups and club
+# recruitment, not careers.
+CAREER_CATEGORIES = frozenset({CAREER_CATEGORY, 'Professional Networking'})
+CAREER_TITLE = re.compile(
+    r'\b(careers?|r[eé]sum[eé]s?|internships?|networking|info(rmation)? sessions?|'
+    r'job fairs?|linkedin|coffee chats?)\b',
+    re.IGNORECASE,
+)
+
+
+def is_career_event(title, category_names):
+    return bool(CAREER_CATEGORIES.intersection(category_names)) or bool(CAREER_TITLE.search(title))
 
 
 class FeedError(ValueError):
@@ -131,6 +147,7 @@ def sync_feed(data=None):
         for source_id, values in records.items():
             values = values.copy()
             names = values.pop('category_names')
+            values['is_career'] = is_career_event(values['title'], names)
             event, _ = Event.objects.update_or_create(
                 source_id=source_id, defaults={**values, 'last_seen_at': started},
             )

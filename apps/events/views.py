@@ -9,7 +9,6 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_http_methods
 
-from .engage import CAREER_CATEGORY
 from .models import Event, EventCategory, EventFeedState, SavedEvent
 
 EASTERN = ZoneInfo('America/New_York')
@@ -22,6 +21,7 @@ def payload(event, detail=False):
         'starts_at': event.starts_at.isoformat(), 'ends_at': event.ends_at.isoformat(),
         'location': event.location, 'host': event.host, 'status': event.status,
         'categories': [category.name for category in event.categories.all()],
+        'is_career': event.is_career,
     }
     if detail:
         result['description'] = event.description
@@ -60,7 +60,7 @@ def events_view(request):
     if request.GET.get('category'):
         events = events.filter(categories__name=request.GET['category'])
     if request.GET.get('career') == 'true':
-        events = events.filter(categories__name=CAREER_CATEGORY)
+        events = events.filter(is_career=True)
     try:
         page_number = int(request.GET.get('page', '1'))
         if page_number < 1:
