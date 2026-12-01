@@ -1,0 +1,28 @@
+{% extends "admin/base_site.html" %}
+{% load admin_urls %}
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Home</a> &rsaquo;
+  <a href="{% url opts|admin_urlname:'changelist' %}">{{ opts.verbose_name_plural|capfirst }}</a> &rsaquo;
+  Remove
+</div>
+{% endblock %}
+{% block content %}
+<p>Removing hides {{ count|pluralize:"this,these" }} {{ noun }}{{ count|pluralize }} from every student right away. Nothing is deleted: {{ count|pluralize:"it is,they are" }} kept with who removed {{ count|pluralize:"it,them" }}, when and why, and you can restore {{ count|pluralize:"it,them" }} later.</p>
+<ul>
+  {% for row in rows %}
+  <li><strong>{{ row.title }}</strong> by {{ row.author }}: {{ row.text|truncatechars:120 }}</li>
+  {% endfor %}
+</ul>
+<form method="post" action="{{ form_action }}">
+  {% csrf_token %}
+  {% if action_name %}
+  <input type="hidden" name="action" value="{{ action_name }}">
+  {% for pk in selected %}<input type="hidden" name="_selected_action" value="{{ pk }}">{% endfor %}
+  {% endif %}
+  <input type="hidden" name="confirm" value="yes">
+  {{ form.as_p }}
+  <input type="submit" class="default" value="Yes, remove {{ count|pluralize:"it,them" }}">
+  <a href="{{ cancel_url }}" class="button cancel-link">No, take me back</a>
+</form>
+{% endblock %}

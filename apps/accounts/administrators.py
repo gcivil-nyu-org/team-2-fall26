@@ -1,6 +1,6 @@
 from django.contrib.auth.models import Group, Permission
-from django.db.models import Q
 from django.db import transaction
+from django.db.models import Q
 
 # #60: who can use the admin site, and who decides that.
 #
@@ -13,9 +13,19 @@ from django.db import transaction
 #     (#67). Nothing else: they cannot see other administrators or change who
 #     has access.
 ADMIN_GROUP_NAME = 'Administrators'
-ADMIN_PERMISSIONS = ('view_user', 'change_user', 'delete_user')
-# #67: the reported-content queue. Reviewing reports is #56.
-REPORT_PERMISSIONS = ('view_contentreport',)
+# What the group holds, as (app, model, permission) triples: managing student
+# accounts (#54), viewing reported content (#67) and removing or restoring
+# community posts and comments (#57). Reviewing reports is #56.
+ADMIN_PERMISSIONS = (
+    ('accounts', 'user', 'view_user'),
+    ('accounts', 'user', 'change_user'),
+    ('accounts', 'user', 'delete_user'),
+    ('social', 'contentreport', 'view_contentreport'),
+    ('social', 'foodpost', 'view_foodpost'),
+    ('social', 'foodpost', 'remove_foodpost'),
+    ('social', 'postcomment', 'view_postcomment'),
+    ('social', 'postcomment', 'remove_postcomment'),
+)
 
 
 def can_manage_administrators(user):
@@ -36,12 +46,19 @@ def administrator_group():
     # Created on first use and re-synced every time, so the group always holds
     # exactly the student-account and report permissions and never drifts.
     group, _ = Group.objects.get_or_create(name=ADMIN_GROUP_NAME)
-    permissions = Permission.objects.filter(
-        Q(content_type__app_label='accounts', content_type__model='user', codename__in=ADMIN_PERMISSIONS)
-        | Q(content_type__app_label='social', content_type__model='contentreport', codename__in=REPORT_PERMISSIONS),
-    )
-    group.permissions.set(permissions)
+    wanted = Q()
+    for app_label, model, codename in ADMIN_PERMISSIONS:
+        wanted |= Q(content_type__app_label=app_label, content_type__model=model, codename=codename)
+    group.permissions.set(Permission.objects.filter(wanted))
     return group
+
+
+def sync_administrator_group(sender=None, **kwargs):
+    # After a deploy's migrate, bring an existing group up to date, so
+    # administrators granted earlier get permissions added since. (Nothing is
+    # created here: the group appears when the first administrator is granted.)
+    if Group.objects.filter(name=ADMIN_GROUP_NAME).exists():
+        administrator_group()
 
 
 def has_administrator_group(user):

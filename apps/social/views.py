@@ -303,12 +303,12 @@ def friend_request_view(request, pk):
 
 def _shared_post_payload(message, viewer):
     # #22: the post a message shares, or None for a plain message. A post
-    # that was deleted, or whose author is deactivated, is reported as
-    # unavailable, matching what the feed would show.
+    # that was deleted or removed by an administrator, or whose author is
+    # deactivated, is reported as unavailable, matching what the feed would show.
     if not message.shares_post:
         return None
     post = message.shared_post
-    if post is None or not post.author.is_active:
+    if post is None or not post.author.is_active or post.is_removed:
         return {'available': False}
     # is_saved and is_author describe the student viewing the feed, not the
     # message, so they're left out of the shared copy.
@@ -513,7 +513,8 @@ def food_post_share_view(request, pk):
 @require_GET
 def saved_food_posts_view(request):
     # #53: the student's saved posts, most recently saved first. A post by a
-    # deactivated account drops out until the account is reactivated.
+    # deactivated account, or one an administrator removed (#57), drops out
+    # until the account is reactivated or the post restored.
     if not request.user.is_authenticated:
         return _unauthorized()
     saved_at = SavedPost.objects.filter(user=request.user, post=models.OuterRef('pk'))
@@ -589,11 +590,11 @@ def food_post_report_view(request, pk):
 @require_http_methods(['POST'])
 def comment_report_view(request, pk):
     # #67: report a comment the post page shows (its author and the post's
-    # author are both active).
+    # author are both active, and neither has been removed by an administrator).
     if not request.user.is_authenticated:
         return _unauthorized()
     comment = (
-        PostComment.objects.community().filter(pk=pk, post__author__is_active=True)
+        PostComment.objects.community().filter(pk=pk, post__author__is_active=True, post__removed_at__isnull=True)
         .select_related('author').first()
     )
     if comment is None:

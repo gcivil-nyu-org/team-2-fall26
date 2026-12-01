@@ -1,0 +1,11 @@
+{% extends "admin/change_form.html" %}
+{% block object-tools-items %}
+{% if can_remove and original %}
+  {% if original.is_removed %}
+  <li><form method="post" action="{{ restore_url }}" style="display:inline">{% csrf_token %}<button type="submit" class="button">Restore {{ noun }}</button></form></li>
+  {% else %}
+  <li><a href="{{ remove_url }}" class="deletelink">Remove {{ noun }}</a></li>
+  {% endif %}
+{% endif %}
+{{ block.super }}
+{% endblock %}

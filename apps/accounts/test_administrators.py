@@ -6,7 +6,8 @@ from django.test import Client
 from django.urls import reverse
 
 from .administrators import (
-    ADMIN_GROUP_NAME, ADMIN_PERMISSIONS, REPORT_PERMISSIONS, access_level, administrator_group, can_manage_administrators,
+    ADMIN_GROUP_NAME, ADMIN_PERMISSIONS, access_level, administrator_group, can_manage_administrators,
+    sync_administrator_group,
 )
 from .models import User
 from .test_admin import PASSWORD, AdminTestCase, make_user
@@ -31,6 +32,9 @@ class AdministratorAccessTestCase(AdminTestCase):
         self.run_action(GRANT, [user])
         user.refresh_from_db()
         return user
+
+    def group_permissions(self, group):
+        return {(p.content_type.app_label, p.content_type.model, p.codename) for p in group.permissions.select_related('content_type')}
 
     def history(self, user):
         return list(LogEntry.objects.filter(object_id=str(user.pk)).values_list('change_message', flat=True))
@@ -130,10 +134,27 @@ class GrantAccessTests(AdministratorAccessTestCase):
     def test_the_group_gives_exactly_the_student_account_and_report_permissions(self):
         self.make_administrator(self.sam)
         group = Group.objects.get(name=ADMIN_GROUP_NAME)
-        self.assertEqual(
-            set(group.permissions.values_list('codename', flat=True)), set(ADMIN_PERMISSIONS) | set(REPORT_PERMISSIONS),
-        )
-        self.assertEqual({p.content_type.model for p in group.permissions.all()}, {'user', 'contentreport'})
+        self.assertEqual(self.group_permissions(group), set(ADMIN_PERMISSIONS))
+        self.assertEqual({app_model[:2] for app_model in self.group_permissions(group)}, {('accounts', 'user'), ('social', 'contentreport'), ('social', 'foodpost'), ('social', 'postcomment')})
+
+    def test_the_group_includes_the_moderation_permissions(self):
+        self.make_administrator(self.sam)
+        permissions = self.group_permissions(Group.objects.get(name=ADMIN_GROUP_NAME))
+        self.assertIn(('social', 'foodpost', 'remove_foodpost'), permissions)
+        self.assertIn(('social', 'foodpost', 'view_foodpost'), permissions)
+        self.assertIn(('social', 'postcomment', 'remove_postcomment'), permissions)
+        self.assertIn(('social', 'postcomment', 'view_postcomment'), permissions)
+
+    def test_an_existing_group_is_brought_up_to_date_after_a_migrate(self):
+        group = administrator_group()
+        group.permissions.clear()
+        sync_administrator_group()
+        self.assertEqual(self.group_permissions(group), set(ADMIN_PERMISSIONS))
+
+    def test_a_migrate_does_not_create_the_group_before_anyone_is_granted(self):
+        Group.objects.filter(name=ADMIN_GROUP_NAME).delete()
+        sync_administrator_group()
+        self.assertFalse(Group.objects.filter(name=ADMIN_GROUP_NAME).exists())
 
     def test_the_group_is_put_right_even_if_someone_changed_it(self):
         group = administrator_group()
@@ -141,8 +162,8 @@ class GrantAccessTests(AdministratorAccessTestCase):
         group.permissions.remove(Permission.objects.get(codename='delete_user'))
         self.make_administrator(self.sam)
         self.assertEqual(
-            set(Group.objects.get(name=ADMIN_GROUP_NAME).permissions.values_list('codename', flat=True)),
-            set(ADMIN_PERMISSIONS) | set(REPORT_PERMISSIONS),
+            self.group_permissions(Group.objects.get(name=ADMIN_GROUP_NAME)),
+            set(ADMIN_PERMISSIONS),
         )
 
     def test_several_accounts_can_be_granted_at_once(self):
