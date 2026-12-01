@@ -1,0 +1,42 @@
+{% extends "admin/base_site.html" %}
+{% block breadcrumbs %}
+<div class="breadcrumbs"><a href="{% url 'admin:index' %}">Home</a> &rsaquo; Platform activity</div>
+{% endblock %}
+{% block content %}
+<div id="content-main">
+  <p>Basic activity across SemesterPilot, by category. You only see the categories you are allowed to view.</p>
+  <p>
+    Period:
+    {% for option in periods %}
+      {% if option == days %}<strong>Last {{ option }} days</strong>{% else %}<a href="?days={{ option }}">Last {{ option }} days</a>{% endif %}{% if not forloop.last %} &middot; {% endif %}
+    {% endfor %}
+  </p>
+  {% if attention_count %}
+  <p class="activity-attention"><strong>Needs attention:</strong> {{ attention_count }} item{{ attention_count|pluralize }} marked below.</p>
+  {% endif %}
+  {% for section in sections %}
+  <div class="module" id="activity-{{ section.key }}">
+    <table style="width:100%">
+      <caption>{{ section.title }}</caption>
+      {% for item in section.stats %}
+      <tr>
+        <th scope="row">{% if item.url %}<a href="{{ item.url }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}{% if item.hint %}<br><small>{{ item.hint }}</small>{% endif %}</th>
+        <td style="text-align:right">{{ item.value }}{% if item.attention %} <strong class="activity-flag">&#9888; needs attention</strong>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% if section.breakdown %}
+    <table style="width:100%">
+      <caption>{{ section.breakdown_title }}</caption>
+      {% for item in section.breakdown %}
+      <tr>
+        <th scope="row"><a href="{{ item.url }}">{{ item.label }}</a></th>
+        <td style="text-align:right">{{ item.value }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}
