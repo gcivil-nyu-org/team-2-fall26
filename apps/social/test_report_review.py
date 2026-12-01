@@ -400,3 +400,90 @@ class AccessTests(ReviewTestCase):
         report = ContentReport.objects.get(post=fresh)
         self.assertFalse(report.is_reviewed)
         self.assertIn(report.pk, self.listed(review='open'))
+
+
+class RemovalAndReportsTests(ReviewTestCase):
+    """Removing reported content (#57) takes its reports out of the open queue."""
+
+    def remove_post(self, client=None):
+        return (client or self.client).post(
+            reverse('admin:social_foodpost_changelist'),
+            {'action': 'remove_posts', '_selected_action': [self.post.pk], 'confirm': 'yes', 'reason': 'Spam.'},
+            follow=True,
+        )
+
+    def test_removing_a_post_marks_its_open_reports_reviewed(self):
+        response = self.remove_post()
+        for report in (self.post_report, self.post_report_2):
+            report.refresh_from_db()
+            self.assertTrue(report.is_reviewed)
+            self.assertEqual(report.reviewed_by, self.root)
+            self.assertEqual(self.history(report), ['Marked as reviewed (the post was removed).'])
+        self.assertIn('Marked 2 open reports about it as reviewed.', self.messages(response))
+        self.assertEqual(sorted(self.listed(review='open')), [self.comment_report.pk])
+
+    def test_removing_a_comment_marks_only_its_reports_reviewed(self):
+        response = self.client.post(
+            reverse('admin:social_postcomment_changelist'),
+            {'action': 'remove_comments', '_selected_action': [self.comment.pk], 'confirm': 'yes', 'reason': 'Spam.'}, follow=True,
+        )
+        self.comment_report.refresh_from_db()
+        self.assertTrue(self.comment_report.is_reviewed)
+        self.assertIn('Marked 1 open report about it as reviewed.', self.messages(response))
+        self.post_report.refresh_from_db()
+        self.assertFalse(self.post_report.is_reviewed)
+
+    def test_a_report_that_was_already_reviewed_keeps_its_reviewer(self):
+        mod = self.administrator()
+        self.run_action(MARK, [self.post_report], client=self.signed_in_as(mod))
+        self.post_report.refresh_from_db()
+        first = (self.post_report.reviewed_at, self.post_report.reviewed_by)
+        response = self.remove_post()
+        self.post_report.refresh_from_db()
+        self.assertEqual((self.post_report.reviewed_at, self.post_report.reviewed_by), first)
+        self.assertIn('Marked 1 open report about it as reviewed.', self.messages(response))
+
+    def test_removing_content_nobody_reported_adds_no_report_message(self):
+        quiet = FoodPost.objects.create(author=self.sam, place_name='Quiet', description='Fine')
+        response = self.client.post(
+            reverse('admin:social_foodpost_changelist'),
+            {'action': 'remove_posts', '_selected_action': [quiet.pk], 'confirm': 'yes', 'reason': 'Test.'}, follow=True,
+        )
+        self.assertFalse(any('open report' in message for message in self.messages(response)))
+
+    def test_restoring_the_content_does_not_reopen_the_reports(self):
+        self.remove_post()
+        self.client.post(reverse('admin:social_foodpost_changelist'), {'action': 'restore_posts', '_selected_action': [self.post.pk]})
+        self.post_report.refresh_from_db()
+        self.assertTrue(self.post_report.is_reviewed)
+        self.assertContains(self.client.get(self.detail_url(self.post_report)), 'Reopen report')
+
+    def test_an_administrator_removing_from_the_report_page_closes_the_report(self):
+        mod = self.administrator()
+        client = self.signed_in_as(mod)
+        page = client.get(self.detail_url(self.post_report))
+        self.assertContains(page, reverse('admin:social_foodpost_remove', args=[self.post.pk]))
+        client.post(reverse('admin:social_foodpost_remove', args=[self.post.pk]), {'confirm': 'yes', 'reason': 'Spam.'})
+        self.post_report.refresh_from_db()
+        self.assertEqual(self.post_report.reviewed_by, mod)
+
+    def test_a_comment_on_a_removed_post_is_marked_hidden_in_the_queue(self):
+        self.assertContains(self.client.get(self.detail_url(self.comment_report)), 'Visible')
+        self.remove_post()
+        page = self.client.get(self.detail_url(self.comment_report))
+        self.assertContains(page, 'Hidden (post removed)')
+        self.assertContains(self.client.get(self.queue), 'Hidden (post removed)')
+
+
+class EdgeCaseTests(ReviewTestCase):
+    def test_a_missing_report_page_goes_back_to_the_list_not_an_error(self):
+        for path in ('/admin/social/contentreport/99999/change/', '/admin/social/contentreport/abc/change/'):
+            response = self.client.get(path)
+            self.assertIn(response.status_code, (302, 404))
+
+    def test_restoring_content_that_is_not_removed_changes_nothing(self):
+        response = self.client.post(reverse('admin:social_foodpost_restore', args=[self.post.pk]), follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.post.refresh_from_db()
+        self.assertFalse(self.post.is_removed)
+        self.assertEqual(LogEntry.objects.filter(content_type__model='foodpost').count(), 0)

@@ -93,7 +93,7 @@ class RemovalAdminMixin:
     def status(self, obj):
         return 'Removed' if obj.is_removed else 'Visible'
 
-    def describe(self, obj):
+    def describe(self, obj):  # pragma: no cover - every subclass provides it
         raise NotImplementedError
 
     def _url(self, name, *args):
@@ -116,12 +116,27 @@ class RemovalAdminMixin:
             extra_context['restore_url'] = self._url('restore', object_id)
         return super().change_view(request, object_id, form_url, extra_context)
 
+    def _close_reports(self, request, item, now):
+        # #56: once the reported content is removed, the reports about it are
+        # dealt with, so they leave the open queue (and say who dealt with
+        # them). Reports that were already reviewed keep their reviewer.
+        reports_admin = self.admin_site._registry[ContentReport]
+        closed = 0
+        for report in item.reports.filter(reviewed_at__isnull=True):
+            report.reviewed_at, report.reviewed_by = now, request.user
+            report.save(update_fields=['reviewed_at', 'reviewed_by'])
+            reports_admin.log_change(request, report, f'Marked as reviewed (the {self.noun} was removed).')
+            closed += 1
+        return closed
+
     def _remove(self, request, items, reason):
         now = timezone.now()
+        closed = 0
         for item in items:
             item.removed_at, item.removed_by, item.removal_reason = now, request.user, reason
             item.save(update_fields=['removed_at', 'removed_by', 'removal_reason'])
             self.log_change(request, item, f'Removed {self.noun}. Reason: {reason}')
+            closed += self._close_reports(request, item, now)
         count = len(items)
         self.message_user(
             request,
@@ -129,6 +144,11 @@ class RemovalAdminMixin:
             else f'Removed {count} {self.noun}s. They no longer appear in the community.',
             messages.SUCCESS,
         )
+        if closed:
+            self.message_user(
+                request, f'Marked {closed} open report{"s" if closed != 1 else ""} about {"it" if count == 1 else "them"} as reviewed.',
+                messages.INFO,
+            )
 
     def _restore(self, request, items):
         for item in items:
@@ -387,7 +407,12 @@ class ContentReportAdmin(admin.ModelAdmin):
 
     @admin.display(description='Content')
     def content_status(self, report):
-        return 'Removed' if report.content.is_removed else 'Visible'
+        content = report.content
+        if content.is_removed:
+            return 'Removed'
+        if report.comment_id and content.post.is_removed:
+            return 'Hidden (post removed)'
+        return 'Visible'
 
     @admin.display(description='Open')
     def view_on_site_link(self, report):
