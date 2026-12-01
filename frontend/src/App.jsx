@@ -699,7 +699,29 @@ function AssignmentRow({ assignment, onChange, compact = false, completed = fals
   )
 }
 
-function ExamRow({ exam }) {
+function ExamRow({ exam, onChange, deletable = false }) {
+  const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
+  async function remove() {
+    setBusy(true)
+    setDeleteError('')
+    try {
+      await api(`/exams/${exam.id}/`, { method: 'DELETE' })
+      await onChange?.()
+    } catch {
+      setDeleteError('Couldn’t delete. Try again.')
+    } finally { setBusy(false) }
+  }
+
+  function cancelDelete() {
+    setConfirming(false)
+    setDeleteError('')
+  }
+
+  const edit = <NavLink className="icon-button" to={`/exams/${exam.id}/edit`} aria-label={`Edit ${exam.title}`}><Pencil size={15} /></NavLink>
+
   return (
     <div className="assignment-row">
       <span className="exam-mark" aria-hidden="true"><GraduationCap size={16} /></span>
@@ -712,7 +734,23 @@ function ExamRow({ exam }) {
         <span className="status-pill status-pill--exam">Exam</span>
         <span>{formatDate(exam.starts_at, true)}</span>
       </div>
-      <NavLink className="icon-button" to={`/exams/${exam.id}/edit`} aria-label={`Edit ${exam.title}`}><Pencil size={15} /></NavLink>
+      {!deletable && edit}
+      {deletable && (
+        <div className={`assignment-row__actions ${confirming ? 'assignment-row__actions--confirm' : ''}`}>
+          {confirming ? (
+            <>
+              <span role="alert" className={deleteError ? 'assignment-row__error' : ''}>{deleteError || `Delete “${exam.title}” and its study sessions?`}</span>
+              <button className="button button--danger button--small" onClick={remove} disabled={busy}>Delete</button>
+              <button className="button button--secondary button--small" onClick={cancelDelete} disabled={busy} autoFocus>Cancel</button>
+            </>
+          ) : (
+            <>
+              {edit}
+              <button className="icon-button" onClick={() => setConfirming(true)} aria-label={`Delete ${exam.title}`}><Trash2 size={15} /></button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -794,7 +832,7 @@ function CourseDetail() {
         </div>
         {course.exams.length ? (
           <div className="assignment-list">
-            {course.exams.map((exam) => <ExamRow key={exam.id} exam={exam} />)}
+            {course.exams.map((exam) => <ExamRow key={exam.id} exam={exam} onChange={load} deletable />)}
           </div>
         ) : (
           <EmptyState icon={GraduationCap} title="No exams yet" body="Add midterms and finals here so you can plan your prep." />

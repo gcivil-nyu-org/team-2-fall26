@@ -276,6 +276,10 @@ Run `python manage.py migrate` after updating to apply the assignment schema cha
 Existing deadlines retain their stored instant; existing assignments
 without a deadline remain readable. New submissions must include a deadline.
 
+Exams can be deleted from the course page (**Delete** icon next to the exam, with a
+confirmation). Deleting an exam also removes the study sessions planned for it; the course
+and its other exams and assignments are unaffected (`DELETE /api/exams/<id>/`, owner only).
+
 ## Account deactivation and deletion (#36)
 
 Open **Account settings** from the sidebar (`/app/settings/account`). Both
