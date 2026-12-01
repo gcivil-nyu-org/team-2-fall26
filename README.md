@@ -389,6 +389,11 @@ rather than embedding static AWS keys in environment properties. Flagging this t
 password reset: it's an infrastructure/ops task for whoever manages the EB
 environments and AWS account, not something this app's code alone can finish.
 
+**Missing photos never show as broken images (#175).** Wherever a profile photo is shown
+(sidebar, profile page, friends, messages, community feed and comments), the app falls back to
+the student's initial if the image can't be loaded. Until S3 is configured, production refuses
+new uploads with a clear message (see above); `/media/` is not served by the app in production.
+
 **Also fixed:** EB's default nginx config caps uploads at 1MB, below our 2MB
 app-level limit, which would reject a valid upload before it even reached
 Django. `.ebextensions/02_nginx_upload_size.config` raises nginx's own limit to

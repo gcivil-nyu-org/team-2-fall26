@@ -40,6 +40,7 @@ import {
 import { badgeText, useAlerts } from './alerts'
 import { api, easternHour, formatDate, toEasternInput } from './api'
 import AccountSettings from './AccountSettings'
+import AvatarImage from './AvatarImage'
 import { AvailabilityPage, CalendarPage, sessionLabel } from './StudyPages'
 import { EventsPage, EventDetailPage } from './EventsPage'
 import { FoodFeedPage, FoodPostEditPage, FoodPostPage, SavedPostsPage } from './FoodFeedPage'
@@ -153,9 +154,10 @@ export function AppShell({ children }) {
         <div className="sidebar__profile">
           <NavLink to="/profile" onClick={() => setMobileOpen(false)} className="sidebar__profile-link" aria-label="Edit your profile">
             <div className="avatar">
-              {session.user?.profile_picture
-                ? <img src={session.user.profile_picture} alt="" />
-                : (session.user?.first_name?.[0] || session.user?.email?.[0] || '?').toUpperCase()}
+              <AvatarImage
+                src={session.user?.profile_picture}
+                fallback={(session.user?.first_name?.[0] || session.user?.email?.[0] || '?').toUpperCase()}
+              />
             </div>
             <div className="sidebar__identity">
               <strong>{[session.user?.first_name, session.user?.last_name].filter(Boolean).join(' ') || 'Student'}</strong>
@@ -1012,9 +1014,10 @@ export function ProfilePage() {
             onClick={() => fileInputRef.current?.click()}
             aria-label={picture ? 'Change profile photo' : 'Upload a profile photo'}
           >
-            {picture
-              ? <img src={picture} alt="" />
-              : (values.first_name?.[0] || email?.[0] || '?').toUpperCase()}
+            <AvatarImage
+              src={picture}
+              fallback={(values.first_name?.[0] || email?.[0] || '?').toUpperCase()}
+            />
             <span className="avatar__badge"><Camera size={13} /></span>
           </button>
           {picture && (

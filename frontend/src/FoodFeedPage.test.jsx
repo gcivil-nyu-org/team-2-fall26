@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 
@@ -70,6 +70,15 @@ describe('authors who hide their details (#31)', () => {
     expect(within(card).getByText(/Sam Lee/)).toBeInTheDocument()
     expect(card.querySelector('.food-post__author .avatar')).toHaveTextContent('S')
     expect(card).not.toHaveTextContent('null')
+  })
+
+  test('an author whose photo fails to load shows their initial, not a broken image (#175)', async () => {
+    mockFeed([post({ author: { ...sam, profile_picture: '/media/profile-pictures/gone.png' } })])
+    renderFeed()
+    const card = await screen.findByRole('article', { name: "Joe's Pizza" })
+    fireEvent.error(card.querySelector('.food-post__author img'))
+    expect(card.querySelector('.food-post__author img')).toBeNull()
+    expect(card.querySelector('.food-post__author .avatar')).toHaveTextContent('S')
   })
 
   test('an author with no name and a hidden email appears as a generic student', async () => {
