@@ -551,6 +551,21 @@ export function FoodPostEditPage() {
   </>
 }
 
+// #57: tells a student that an administrator removed something they wrote,
+// and why, so it doesn't just disappear.
+export function RemovedNotice({ removed }) {
+  if (!removed.length) return null
+  return <section className="study-notice study-notice--warning food-post-notice" role="status" aria-label="Removed content">
+    <strong>An administrator removed {removed.length === 1 ? 'something' : 'some things'} you posted.</strong>
+    <ul>
+      {removed.map((item) => <li key={`${item.kind}-${item.id}`}>
+        Your {item.kind === 'post' ? 'post' : 'comment'}{item.kind === 'post' ? ` “${item.title}”` : ` on “${item.title}”`} was removed on {formatDate(item.removed_at, true)}.
+        {item.kind === 'comment' && item.text && <> “{item.text}”</>} Reason: {item.reason}
+      </li>)}
+    </ul>
+  </section>
+}
+
 // #46: create a food post and see it appear in the community feed. Browsing
 // and filtering the feed is #47; photos come after #84's upload setup is
 // reused.
@@ -566,6 +581,8 @@ export function FoodFeedPage() {
   // #52: after deleting a post you land here with a note saying so.
   const [message, setMessage] = useState(useLocation().state?.notice || '')
   const [filters, setFilters] = useState({ query: '', cuisine: '', location: '' })
+  // #57: your own posts and comments an administrator removed recently.
+  const [removed, setRemoved] = useState([])
 
   useEffect(() => {
     let active = true
@@ -576,6 +593,18 @@ export function FoodFeedPage() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [attempt])
+
+  useEffect(() => {
+    let active = true
+    // Only a courtesy notice, so a failure to load it is not worth an error.
+    ;(async () => {
+      try {
+        const result = await api('/social/removed/')
+        if (active) setRemoved(result?.removed || [])
+      } catch { /* the notice is optional */ }
+    })()
+    return () => { active = false }
+  }, [])
 
   function replacePost(updated) {
     setPosts((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)))
@@ -628,6 +657,7 @@ export function FoodFeedPage() {
       </div>
     </form>
     {message && <div className="study-notice study-notice--success food-post-notice" role="status">{message}</div>}
+    <RemovedNotice removed={removed} />
     {posts?.length > 0 && <section className="panel panel--stacked food-feed-filters" aria-label="Filter food recommendations">
       <div className="panel__header"><div><p className="kicker">Find a place</p><h2>Search &amp; filter</h2></div>
         {filtering && <button type="button" className="button button--secondary button--small" onClick={() => setFilters({ query: '', cuisine: '', location: '' })}>Clear filters</button>}
