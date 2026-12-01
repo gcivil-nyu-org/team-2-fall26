@@ -4,7 +4,11 @@ from django.contrib import admin
 from django.urls import path, include
 from django.views.generic import RedirectView, TemplateView
 
+from apps.accounts.activity import activity_view
+
 urlpatterns = [
+    # #59: must come before the admin's own catch-all patterns.
+    path('admin/activity/', admin.site.admin_view(activity_view), name='platform_activity'),
     path('admin/', admin.site.urls),
     path('api/', include('apps.api.urls')),
     path('api/study/', include('apps.study.urls')),
