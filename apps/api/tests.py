@@ -960,6 +960,11 @@ class AnnouncementApiTests(TestCase):
     def test_nothing_is_announced_by_default(self):
         self.assertEqual(self.client.get(self.url).json(), {'announcement': None})
 
+    def test_reading_the_announcement_never_writes_to_the_database(self):
+        self.assertEqual(PlatformSettings.objects.count(), 0)
+        self.client.get(self.url)
+        self.assertEqual(PlatformSettings.objects.count(), 0)
+
     def test_students_see_the_announcement_while_it_is_on(self):
         self.publish(level='warning')
         self.assertEqual(self.client.get(self.url).json(), {

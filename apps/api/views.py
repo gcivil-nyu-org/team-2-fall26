@@ -215,8 +215,9 @@ def announcement_view(request):
     # what students are meant to read is returned, and only while it is on.
     if not request.user.is_authenticated:
         return _unauthorized()
-    platform = PlatformSettings.load()
-    if not platform.announcement_is_live:
+    # A plain read: the settings row is created by the admin, never by a student's request.
+    platform = PlatformSettings.objects.filter(pk=1).first()
+    if platform is None or not platform.announcement_is_live:
         return JsonResponse({'announcement': None})
     return JsonResponse({'announcement': {
         'message': platform.announcement_message,
