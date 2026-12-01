@@ -342,6 +342,18 @@ Administrators remove community posts and comments that break the guidelines fro
 
 Run `python manage.py migrate` to add the removal fields.
 
+## Managing community content (#58)
+
+Administrators view and manage what students can see under **Social > Food posts** and **Social > Post comments**, newest first. Removing content is described under "Removing inappropriate content" (#57).
+
+- **View:** each row shows the author, when it was posted, how many times students reported it, and its status: Visible, Removed, or Hidden (a deactivated account, or for a comment its post was removed). A post's or comment's own page shows the full text.
+- **Search:** posts by place, description, cuisine, location or author (name or email); comments by text, post or author.
+- **Filter:** status (visible to students, hidden, removed), reported or never reported, cuisine and rating (posts), and date, plus the date browser above the list. Filters and search combine.
+- **Remove or restore:** select what you found and use the actions, or open one; the change shows for students right away.
+- **Who can:** viewing needs `view_foodpost` / `view_postcomment` and removing needs `remove_foodpost` / `remove_postcomment`. The Administrators group has all four. Students cannot open these pages, and the lists show only what the admin already could.
+
+No database migration is needed.
+
 ## Database
 
 Defaults to SQLite, no setup required. To use Postgres instead (e.g. for AWS RDS), set these in `.env`:

@@ -1,6 +1,7 @@
 from django import forms
 from django.contrib import admin, messages
 from django.core.exceptions import PermissionDenied
+from django.db import models
 from django.http import Http404, HttpResponseNotAllowed, HttpResponseRedirect
 from django.template.response import TemplateResponse
 from django.urls import path, reverse
@@ -48,18 +49,44 @@ class RemovalForm(forms.Form):
 
 
 class StatusFilter(admin.SimpleListFilter):
+    # #58: "visible" means what students can actually see, so content hidden
+    # because its author's account is deactivated, or (for a comment) because
+    # its post was removed, is not counted as visible.
     title = 'status'
     parameter_name = 'status'
 
     def lookups(self, request, model_admin):
-        return [('visible', 'Visible to students'), ('removed', 'Removed')]
+        return [('visible', 'Visible to students'), ('hidden', 'Hidden by a deactivated account or removed post'), ('removed', 'Removed')]
 
     def queryset(self, request, queryset):
+        visible = self.model_admin.visible()
         if self.value() == 'visible':
-            return queryset.filter(removed_at__isnull=True)
+            return queryset.filter(pk__in=visible.values('pk'))
+        if self.value() == 'hidden':
+            return queryset.filter(removed_at__isnull=True).exclude(pk__in=visible.values('pk'))
         if self.value() == 'removed':
             return queryset.filter(removed_at__isnull=False)
         return queryset
+
+    def __init__(self, request, params, model, model_admin):
+        self.model_admin = model_admin
+        super().__init__(request, params, model, model_admin)
+
+
+class ReportedFilter(admin.SimpleListFilter):
+    # #58: find content students have flagged.
+    title = 'reported'
+    parameter_name = 'reported'
+
+    def lookups(self, request, model_admin):
+        return [('yes', 'Reported by students'), ('no', 'Never reported')]
+
+    def queryset(self, request, queryset):
+        if self.value() not in ('yes', 'no'):
+            return queryset
+        field = 'post' if queryset.model is FoodPost else 'comment'
+        reported = models.Exists(ContentReport.objects.filter(**{field: models.OuterRef('pk')}))
+        return queryset.filter(reported) if self.value() == 'yes' else queryset.exclude(reported)
 
 
 class RemovalAdminMixin:
@@ -90,7 +117,22 @@ class RemovalAdminMixin:
 
     @admin.display(description='Status', ordering='removed_at')
     def status(self, obj):
-        return 'Removed' if obj.is_removed else 'Visible'
+        if obj.is_removed:
+            return 'Removed'
+        reason = self.hidden_reason(obj)
+        return f'Hidden ({reason})' if reason else 'Visible'
+
+    @admin.display(description='Reports', ordering='_report_count')
+    def report_count(self, obj):
+        return obj._report_count
+
+    def visible(self):
+        """What students can see, as a queryset."""
+        raise NotImplementedError  # pragma: no cover
+
+    def hidden_reason(self, obj):
+        """Why content that was not removed is still hidden, or ''."""
+        raise NotImplementedError  # pragma: no cover
 
     def describe(self, obj):
         raise NotImplementedError
@@ -209,10 +251,14 @@ class RemovalAdminMixin:
 class FoodPostAdmin(RemovalAdminMixin, admin.ModelAdmin):
     noun = 'post'
     remove_codename = 'remove_foodpost'
-    list_display = ['place_name', 'author', 'rating', 'created_at', 'status']
-    list_filter = [StatusFilter, 'created_at']
+    list_display = ['place_name', 'author', 'cuisine', 'rating', 'created_at', 'report_count', 'status']
+    list_filter = [StatusFilter, ReportedFilter, 'cuisine', 'rating', 'created_at']
     list_select_related = ['author', 'removed_by']
-    search_fields = ['place_name', 'cuisine', 'location', 'description', 'author__email']
+    search_fields = [
+        'place_name', 'cuisine', 'location', 'description', 'author__email', 'author__first_name', 'author__last_name',
+    ]
+    date_hierarchy = 'created_at'
+    ordering = ['-created_at']
     actions = ['remove_posts', 'restore_posts']
     fieldsets = (
         ('Post', {'fields': ('place_name', 'description', 'location', 'cuisine', 'rating', 'author', 'created_at')}),
@@ -226,8 +272,14 @@ class FoodPostAdmin(RemovalAdminMixin, admin.ModelAdmin):
     def describe(self, post):
         return {'title': post.place_name, 'author': post.author.email, 'text': post.description}
 
+    def visible(self):
+        return FoodPost.objects.community()
+
+    def hidden_reason(self, post):
+        return '' if post.author.is_active else 'account deactivated'
+
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('author')
+        return super().get_queryset(request).select_related('author').annotate(_report_count=models.Count('reports', distinct=True))
 
     @admin.action(description='Remove selected posts', permissions=['remove'])
     def remove_posts(self, request, queryset):
@@ -248,10 +300,12 @@ class SavedPostAdmin(admin.ModelAdmin):
 class PostCommentAdmin(RemovalAdminMixin, admin.ModelAdmin):
     noun = 'comment'
     remove_codename = 'remove_postcomment'
-    list_display = ['short_body', 'post', 'author', 'created_at', 'status']
-    list_filter = [StatusFilter, 'created_at']
-    list_select_related = ['post', 'author', 'removed_by']
-    search_fields = ['body', 'post__place_name', 'author__email']
+    list_display = ['short_body', 'post', 'author', 'created_at', 'report_count', 'status']
+    list_filter = [StatusFilter, ReportedFilter, 'created_at']
+    list_select_related = ['post__author', 'author', 'removed_by']
+    search_fields = ['body', 'post__place_name', 'author__email', 'author__first_name', 'author__last_name']
+    date_hierarchy = 'created_at'
+    ordering = ['-created_at']
     actions = ['remove_comments', 'restore_comments']
     fieldsets = (
         ('Comment', {'fields': ('body', 'post', 'author', 'created_at')}),
@@ -270,8 +324,21 @@ class PostCommentAdmin(RemovalAdminMixin, admin.ModelAdmin):
             'text': comment.body,
         }
 
+    def visible(self):
+        # A comment is hidden with its post, and with its own author's account.
+        return PostComment.objects.community().filter(post__in=FoodPost.objects.community())
+
+    def hidden_reason(self, comment):
+        if not comment.author.is_active:
+            return 'account deactivated'
+        if comment.post.is_removed:
+            return 'post removed'
+        if not comment.post.author.is_active:
+            return 'post hidden, account deactivated'
+        return ''
+
     def get_queryset(self, request):
-        return super().get_queryset(request).select_related('author', 'post')
+        return super().get_queryset(request).select_related('author', 'post').annotate(_report_count=models.Count('reports', distinct=True))
 
     @admin.action(description='Remove selected comments', permissions=['remove'])
     def remove_comments(self, request, queryset):
