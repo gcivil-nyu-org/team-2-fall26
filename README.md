@@ -342,6 +342,17 @@ Administrators remove community posts and comments that break the guidelines fro
 
 Run `python manage.py migrate` to add the removal fields.
 
+## Platform settings (#55)
+
+Administrators manage platform-wide settings in the Django admin under **Accounts > Platform settings**. Today there is one group, the **announcement banner**: a message (up to 300 characters) shown at the top of every page for every signed-in student, in an Information or Warning style.
+
+- **View and update:** the page lists the settings, and **Save** applies them. A message is required to turn the announcement on. Turning it off keeps the message so it can be shown again later.
+- **Confirmation:** every save says exactly what changed (for example "announcement turned on, announcement message updated"), or says nothing changed. The page also shows whether the announcement is currently showing, and who made the last change and when. Each change is in the settings' **History** too.
+- **Persistence:** settings are stored in the database, so they stay in effect after refreshing, signing out or deploying. Students see a new or removed announcement the next time they open a page.
+- **Who can:** only administrators holding `view_platformsettings` (see the page) and `change_platformsettings` (update it). The Administrators group gets both automatically, and existing groups are updated after `migrate`. Staff who can only view see the page read-only. Students cannot open the admin page, and the only thing they can read is the announcement itself (`GET /api/announcement/`, sign-in required, read-only); they never see who changed it or when.
+
+Run `python manage.py migrate` to add the settings table.
+
 ## Database
 
 Defaults to SQLite, no setup required. To use Postgres instead (e.g. for AWS RDS), set these in `.env`:

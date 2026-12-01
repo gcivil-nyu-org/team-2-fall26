@@ -15,13 +15,14 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.accounts.forms import (
     AccountActionForm, NotificationPreferencesForm, PrivacySettingsForm, ProfileForm, ProfilePictureForm, SignUpForm,
 )
-from apps.accounts.models import DEADLINE_REMINDER_HOUR_CHOICES, STUDY_REMINDER_MINUTE_CHOICES, User
+from apps.accounts.models import DEADLINE_REMINDER_HOUR_CHOICES, STUDY_REMINDER_MINUTE_CHOICES, PlatformSettings, User
 from apps.coursework.forms import AssignmentForm, CourseForm, ExamForm
 from apps.coursework.models import Assignment, Course, Exam
 from apps.study.models import StudySession
@@ -205,6 +206,22 @@ def _semester_payload(instance=None):
         'choices': [{'value': value, 'label': label} for value, label in form.fields['semester'].choices],
         'default': selected,
     }
+
+
+@never_cache
+@require_GET
+def announcement_view(request):
+    # #55: the announcement administrators set in the platform settings. Only
+    # what students are meant to read is returned, and only while it is on.
+    if not request.user.is_authenticated:
+        return _unauthorized()
+    platform = PlatformSettings.load()
+    if not platform.announcement_is_live:
+        return JsonResponse({'announcement': None})
+    return JsonResponse({'announcement': {
+        'message': platform.announcement_message,
+        'level': platform.announcement_level,
+    }})
 
 
 @ensure_csrf_cookie

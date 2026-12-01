@@ -135,7 +135,7 @@ class GrantAccessTests(AdministratorAccessTestCase):
         self.make_administrator(self.sam)
         group = Group.objects.get(name=ADMIN_GROUP_NAME)
         self.assertEqual(self.group_permissions(group), set(ADMIN_PERMISSIONS))
-        self.assertEqual({app_model[:2] for app_model in self.group_permissions(group)}, {('accounts', 'user'), ('social', 'contentreport'), ('social', 'foodpost'), ('social', 'postcomment')})
+        self.assertEqual({app_model[:2] for app_model in self.group_permissions(group)}, {('accounts', 'user'), ('accounts', 'platformsettings'), ('social', 'contentreport'), ('social', 'foodpost'), ('social', 'postcomment')})
 
     def test_the_group_includes_the_moderation_permissions(self):
         self.make_administrator(self.sam)
