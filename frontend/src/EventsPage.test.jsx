@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { api } from './api'
@@ -258,5 +258,76 @@ describe('friends going to an event (#27)', () => {
     await user.click(screen.getByRole('button', { name: 'Apply filters' }))
     await waitFor(() => expect(vi.mocked(api).mock.calls.at(-1)[0]).toContain('friends=true'))
     expect(screen.getByLabelText('Friends going')).toBeChecked()
+  })
+})
+
+
+describe('event browsing regressions (#192, #194)', () => {
+  test.each(['focus', 'timer'])('keeps cards mounted during a pending %s refresh and after failure', async (trigger) => {
+    let refreshCallback
+    const setInterval = window.setInterval.bind(window)
+    if (trigger === 'timer') vi.spyOn(window, 'setInterval').mockImplementation((callback, delay, ...args) => {
+      if (delay === 60_000) { refreshCallback = callback; return 123 }
+      return setInterval(callback, delay, ...args)
+    })
+    let rejectRefresh
+    vi.mocked(api).mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise((_, reject) => { rejectRefresh = reject }))
+    try {
+      renderList()
+      const card = (await screen.findByRole('heading', { name: 'Career workshop' })).closest('article')
+      act(() => {
+        if (trigger === 'timer') refreshCallback()
+        else window.dispatchEvent(new Event('focus'))
+      })
+      await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+      expect(screen.queryByText('Loading events…')).not.toBeInTheDocument()
+      expect(screen.getByRole('heading', { name: 'Career workshop' }).closest('article')).toBe(card)
+      await act(async () => rejectRefresh(new Error('Offline')))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Offline')
+      expect(screen.getByRole('heading', { name: 'Career workshop' }).closest('article')).toBe(card)
+    } finally { vi.restoreAllMocks() }
+  })
+
+  test('shows loading for changed filters and ignores an obsolete refresh response', async () => {
+    let finishRefresh, finishFiltered
+    vi.mocked(api).mockResolvedValueOnce(result)
+      .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishFiltered = resolve }))
+    renderList()
+    await screen.findByText('1 event found')
+    act(() => window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    const user = userEvent.setup()
+    await user.type(screen.getByLabelText('Search events'), 'art')
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+    expect(await screen.findByText('Loading events…')).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Career workshop' })).not.toBeInTheDocument()
+    await act(async () => finishFiltered({ ...result, events: [], count: 0 }))
+    await screen.findByText('No upcoming events found')
+    await act(async () => finishRefresh(result))
+    expect(screen.queryByRole('heading', { name: 'Career workshop' })).not.toBeInTheDocument()
+  })
+
+  test.each(['/events', '/events?q=applied&career=true'])('clears all draft fields before Apply on %s', async (route) => {
+    vi.mocked(api).mockResolvedValue(result)
+    const user = userEvent.setup()
+    render(<MemoryRouter initialEntries={[route]}><EventsPage /></MemoryRouter>)
+    await screen.findByText('1 event found')
+    await user.clear(screen.getByLabelText('Search events'))
+    await user.type(screen.getByLabelText('Search events'), 'Career')
+    await user.type(screen.getByLabelText('From date'), '2026-12-01')
+    await user.type(screen.getByLabelText('Through date'), '2026-12-31')
+    await user.selectOptions(screen.getByLabelText('Category'), event.categories[0])
+    await user.selectOptions(screen.getByLabelText('Campus'), 'brooklyn')
+    if (!screen.getByLabelText('Career development').checked) await user.click(screen.getByLabelText('Career development'))
+    await user.click(screen.getByLabelText('Friends going'))
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }))
+    for (const label of ['Search events', 'From date', 'Through date', 'Category', 'Campus']) {
+      expect(screen.getByLabelText(label)).toHaveValue('')
+    }
+    expect(screen.getByLabelText('Career development')).not.toBeChecked()
+    expect(screen.getByLabelText('Friends going')).not.toBeChecked()
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+    expect(api).toHaveBeenLastCalledWith('/events/?')
   })
 })

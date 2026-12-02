@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, Briefcase, ExternalLink, MapPin, MessageCircle, Send, UserPlus, Users } from 'lucide-react'
 import { api, formatDate } from './api'
@@ -142,6 +142,8 @@ export function EventsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [attempt, setAttempt] = useState(0)
+  const [filterReset, setFilterReset] = useState(0)
+  const loadedQuery = useRef(null)
   const query = params.toString()
   useEffect(() => {
     const refresh = () => setAttempt((value) => value + 1)
@@ -154,9 +156,13 @@ export function EventsPage() {
   }, [])
   useEffect(() => {
     let active = true
-    setLoading(true)
+    // Polls and focus refreshes keep the current cards mounted. A new query
+    // still gets a loading state rather than showing the previous results.
+    setLoading(loadedQuery.current !== query)
     setError('')
-    api(`/events/?${query}`).then((result) => { if (active) setData(result) })
+    api(`/events/?${query}`).then((result) => {
+      if (active) { loadedQuery.current = query; setData(result) }
+    })
       .catch((err) => { if (active) setError(err.message) })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
@@ -175,7 +181,7 @@ export function EventsPage() {
 
   return <>
     <header className="page-header"><div><p className="kicker">Around NYU</p><h1>Discover events</h1><p className="page-header__subtitle">Find something worth making time for.</p></div></header>
-    <form className="event-filters panel" onSubmit={filter} key={query} aria-label="Filter events">
+    <form className="event-filters panel" onSubmit={filter} key={`${query}-${filterReset}`} aria-label="Filter events">
       <label className="field"><span className="field__label">Search events</span><input name="q" defaultValue={params.get('q') || ''} maxLength={200} placeholder="Title, description, host, or location" /></label>
       <label className="field"><span className="field__label">From date</span><input name="date_from" type="date" defaultValue={params.get('date_from') || ''} /></label>
       <label className="field"><span className="field__label">Through date</span><input name="date_to" type="date" defaultValue={params.get('date_to') || ''} /></label>
@@ -184,11 +190,11 @@ export function EventsPage() {
       <label className="event-career"><input type="checkbox" name="career" value="true" defaultChecked={params.get('career') === 'true'} /> Career development</label>
       <label className="event-career"><input type="checkbox" name="friends" value="true" defaultChecked={params.get('friends') === 'true'} /> Friends going</label>
       <button className="button button--primary">Apply filters</button>
-      <button className="button button--secondary" type="button" onClick={() => setParams({})}>Clear filters</button>
+      <button className="button button--secondary" type="button" onClick={() => { setParams({}); setFilterReset((value) => value + 1) }}>Clear filters</button>
     </form>
     {loading && <p role="status">Loading events…</p>}
     {error && <LoadError error={error} retry={() => setAttempt((value) => value + 1)} />}
-    {!loading && !error && data && <>
+    {!loading && loadedQuery.current === query && data && <>
       <p className="event-feed-note">{data.last_synced_at ? `Last refreshed ${formatDate(data.last_synced_at, true)}. ` : 'Events have not been imported yet. '}{data.stale && data.last_synced_at && 'This list may be out of date. '}The public feed covers a limited date range; check Engage for more events.</p>
       {params.get('campus') && <p className="event-feed-note">Campus is worked out from each event’s location on Engage, so a few events may be missing or listed under Other or not listed.</p>}
       {params.get('career') === 'true' && <p className="event-feed-note">Showing events tagged Professional &amp; Career Development or Professional Networking on Engage, plus events whose titles mention careers, resumes, internships, networking, info sessions, job fairs, LinkedIn or coffee chats. Some career events may still be missed.</p>}
