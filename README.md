@@ -248,6 +248,25 @@ other privacy choices. `GET /api/events/<eventId>/` includes `friends_going`,
 `GET /api/events/` includes `friends_going_count` per event and accepts
 `friends=true`.
 
+## Event recommendations (#33)
+
+**Recommended for you** at the top of the Events page shows up to six upcoming
+events you haven't saved yet, each with the reason it was picked ("Because
+you're interested in Arts", or "Similar to events you've saved"). Use
+**Choose interests** / **Edit interests** to pick up to 20 of the NYU Engage
+categories on upcoming events.
+
+Events are ranked by how many of their categories you picked as interests,
+then by how many match categories of events you've saved before, then by
+friends going (#27), then soonest first. Cancelled, past and already-saved
+events are never recommended. With no interests and no saved events, the
+section asks you to choose some interests.
+
+`GET`/`PUT /api/events/interests/` reads or replaces your interests
+(`{"categories": [...]}`, names from `available`). `GET
+/api/events/recommended/` returns `recommendations` (event payloads plus
+`reason` and `matched_interests`), `interests` and `needs_interests`.
+
 ## Notification settings (#37)
 
 Students choose what they get from the **Notifications** section of **Account settings** (click **Edit notifications**). Everything shows up inside SemesterPilot; the app sends no email or phone notifications.

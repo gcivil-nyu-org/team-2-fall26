@@ -49,3 +49,13 @@ class SavedEvent(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['owner', 'event'], name='saved_event_once_per_owner')]
+
+
+class EventInterest(models.Model):
+    # #33: an Engage category the student picked as an interest. Recommendations
+    # rank upcoming events by these first, then by what they've saved before.
+    owner = models.ForeignKey('accounts.User', on_delete=models.CASCADE, related_name='event_interests')
+    category = models.ForeignKey(EventCategory, on_delete=models.CASCADE, related_name='interested')
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['owner', 'category'], name='event_interest_once_per_owner')]
