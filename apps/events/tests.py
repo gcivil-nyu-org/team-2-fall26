@@ -389,3 +389,133 @@ class CampusBackfillTests(TestCase):
         import_module('apps.events.migrations.0004_event_campus').set_campuses(apps, None)
         self.assertEqual(dict(Event.objects.values_list('source_id', 'campus')),
                          {'1': WASHINGTON_SQUARE, '2': BROOKLYN, '3': ONLINE, '4': OTHER})
+
+
+@patch('apps.events.views.timezone.now', return_value=NOW)
+class InviteEventTests(TestCase):
+    # #25: invite a friend to an NYU event.
+    def setUp(self):
+        from apps.social.models import FriendRequest
+
+        User = get_user_model()
+        self.sam = User.objects.create_user(username='sam', email='sam@nyu.edu', first_name='Sam')
+        self.kim = User.objects.create_user(username='kim', email='kim@nyu.edu', first_name='Kim')
+        self.stranger = User.objects.create_user(username='lee', email='lee@nyu.edu')
+        FriendRequest.objects.create(sender=self.sam, recipient=self.kim).accept()
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(item(), item('789', status='cancelled'),
+                           item('888', start='Sun, 15 Nov 2026 12:00:00 GMT', end='Sun, 15 Nov 2026 13:00:00 GMT')))
+        self.event = Event.objects.get(source_id='123')
+        self.client.force_login(self.sam)
+
+    def invite(self, event=None, **body):
+        return self.client.post(f'/api/events/{(event or self.event).pk}/invite/',
+                                {'friend_id': self.kim.pk, **body}, content_type='application/json')
+
+    def conversation(self, viewer, friend):
+        self.client.force_login(viewer)
+        return self.client.get(f'/api/social/messages/{friend.pk}/').json()['messages']
+
+    def test_inviting_a_friend_sends_the_event_as_a_message(self, now):
+        from apps.social.models import DirectMessage
+
+        response = self.invite(note='Want to go together?')
+        self.assertEqual(response.status_code, 201)
+        shared = response.json()['message']['shared_event']
+        self.assertEqual(shared['id'], self.event.pk)
+        self.assertEqual(shared['title'], 'Career workshop')
+        self.assertTrue(shared['available'])
+        message = DirectMessage.objects.get()
+        self.assertEqual((message.sender, message.recipient, message.body), (self.sam, self.kim, 'Want to go together?'))
+        self.assertTrue(message.shares_event)
+
+    def test_the_note_is_optional(self, now):
+        response = self.invite()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['message']['body'], '')
+
+    def test_inviting_saves_the_event_to_your_own_calendar_once(self, now):
+        from .models import SavedEvent
+
+        self.client.put(f'/api/events/{self.event.pk}/save/')
+        self.assertTrue(self.invite().json()['saved'])
+        self.invite()
+        self.assertEqual(SavedEvent.objects.filter(owner=self.sam, event=self.event).count(), 1)
+        self.assertFalse(SavedEvent.objects.filter(owner=self.kim).exists())
+
+    def test_the_friend_sees_the_invite_and_can_save_it_to_their_calendar(self, now):
+        self.invite(note='Join me?')
+        messages = self.conversation(self.kim, self.sam)
+        self.assertEqual(len(messages), 1)
+        shared = messages[0]['shared_event']
+        self.assertEqual(shared['title'], 'Career workshop')
+        self.assertEqual(shared['location'], 'Brooklyn')
+        self.assertFalse(shared['is_saved'])
+        self.assertFalse(messages[0]['is_mine'])
+        self.assertEqual(self.client.put(f'/api/events/{self.event.pk}/save/').json(), {'saved': True})
+        self.assertTrue(self.conversation(self.kim, self.sam)[0]['shared_event']['is_saved'])
+        # Each person's is_saved is their own.
+        self.assertTrue(self.conversation(self.sam, self.kim)[0]['shared_event']['is_saved'])
+
+    def test_an_invite_counts_as_an_unread_message(self, now):
+        self.invite()
+        self.client.force_login(self.kim)
+        self.assertEqual(self.client.get('/api/social/alerts/').json()['unread_messages'], 1)
+
+    def test_only_friends_can_be_invited(self, now):
+        from apps.social.models import DirectMessage
+
+        for friend_id in (self.stranger.pk, self.sam.pk, 99999):
+            with self.subTest(friend_id=friend_id):
+                self.assertEqual(self.invite(friend_id=friend_id).status_code, 404)
+        self.kim.is_active = False
+        self.kim.save()
+        self.assertEqual(self.invite().status_code, 404)
+        self.assertFalse(DirectMessage.objects.exists())
+
+    def test_only_upcoming_confirmed_events(self, now):
+        from .models import SavedEvent
+
+        for source_id in ('789', '888'):
+            with self.subTest(source_id=source_id):
+                response = self.invite(Event.objects.get(source_id=source_id))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['detail'], 'You can only invite friends to upcoming events.')
+        self.assertFalse(SavedEvent.objects.exists())
+        self.assertEqual(self.client.post('/api/events/99999/invite/', {'friend_id': self.kim.pk},
+                                          content_type='application/json').status_code, 404)
+
+    def test_bad_requests(self, now):
+        url = f'/api/events/{self.event.pk}/invite/'
+        self.assertEqual(self.client.post(url, 'not json', content_type='application/json').status_code, 400)
+        self.assertEqual(self.client.post(url, [1], content_type='application/json').status_code, 400)
+        for body, field in (({'friend_id': True}, 'friend_id'), ({'friend_id': ''}, 'friend_id'), ({}, 'friend_id'),
+                            ({'friend_id': self.kim.pk, 'note': 5}, 'note'),
+                            ({'friend_id': self.kim.pk, 'note': 'x' * 2001}, 'note')):
+            with self.subTest(body=body):
+                response = self.client.post(url, body, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+
+    def test_sign_in_and_post_are_required(self, now):
+        self.assertEqual(self.client.get(f'/api/events/{self.event.pk}/invite/').status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.invite().status_code, 401)
+
+    def test_a_cancelled_event_still_shows_in_the_conversation_as_cancelled(self, now):
+        self.invite()
+        Event.objects.filter(pk=self.event.pk).update(status='cancelled')
+        shared = self.conversation(self.kim, self.sam)[0]['shared_event']
+        self.assertTrue(shared['available'])
+        self.assertEqual(shared['status'], 'cancelled')
+
+    def test_an_event_that_no_longer_exists_is_unavailable(self, now):
+        self.invite(note='Still keen?')
+        self.event.delete()
+        message = self.conversation(self.kim, self.sam)[0]
+        self.assertEqual(message['shared_event'], {'available': False})
+        self.assertEqual(message['body'], 'Still keen?')
+
+    def test_plain_messages_and_shared_posts_have_no_event(self, now):
+        self.client.post(f'/api/social/messages/{self.kim.pk}/', {'body': 'Hi'}, content_type='application/json')
+        self.assertIsNone(self.conversation(self.sam, self.kim)[0]['shared_event'])
