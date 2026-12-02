@@ -593,6 +593,14 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .event-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1.5fr 1.5fr; gap: 1rem; padding: 1.25rem; margin-bottom: 1.25rem; align-items: end; }
 .event-career { display: flex; align-items: center; gap: .5rem; font-size: .85rem; min-height: 40px; }
 .event-campus { color: var(--muted); }
+.event-friends-count { display: flex; align-items: center; gap: .35rem; color: var(--violet); font-weight: 700; }
+.event-friends { display: grid; gap: .6rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; }
+.event-friends h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: 1rem; }
+.event-friends ul { display: grid; gap: .5rem; margin: 0; padding: 0; list-style: none; }
+.event-friends li { display: flex; flex-wrap: wrap; align-items: center; gap: .55rem; }
+.event-friends .avatar { width: 30px; height: 30px; font-size: .75rem; }
+.event-friends__message { display: inline-flex; align-items: center; gap: .25rem; margin-left: auto; font-size: .8rem; }
+.event-friends p { margin: 0; }
 .event-career-badge { gap: .25rem; align-self: flex-start; width: fit-content; background: #eaf3fb; color: #356b94; }
 .event-invite__toggle { width: fit-content; }
 .event-invite { display: grid; gap: .7rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: #fbf8fd; }

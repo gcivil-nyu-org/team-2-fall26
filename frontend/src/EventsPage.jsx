@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Briefcase, ExternalLink, MapPin, Send, UserPlus } from 'lucide-react'
+import { ArrowLeft, Briefcase, ExternalLink, MapPin, MessageCircle, Send, UserPlus, Users } from 'lucide-react'
 import { api, formatDate } from './api'
-import { displayName } from './friends'
+import AvatarImage from './AvatarImage'
+import { displayName, initial } from './friends'
 
 export function SaveEventButton({ event }) {
   const [saved, setSaved] = useState(event.is_saved)
@@ -112,6 +113,25 @@ function InvitePanel({ event, onInvited, onClose }) {
   </section>
 }
 
+// #27: friends who saved an event to their calendar.
+function friendsGoingText(count) {
+  return `${count} ${count === 1 ? 'friend' : 'friends'} going`
+}
+
+function FriendsGoing({ friends }) {
+  return <section className="event-friends" aria-labelledby="event-friends-heading">
+    <h2 id="event-friends-heading"><Users size={16} aria-hidden="true" /> Friends going</h2>
+    {friends.length ? <ul>
+      {friends.map((friend) => <li key={friend.id}>
+        <span className="avatar"><AvatarImage src={friend.profile_picture} fallback={initial(friend)} /></span>
+        <Link to={`/friends/${friend.friendship_id}`}>{displayName(friend)}</Link>
+        <Link className="text-link event-friends__message" to={`/messages/${friend.id}`} aria-label={`Message ${displayName(friend)}`}><MessageCircle size={14} aria-hidden="true" /> Message</Link>
+      </li>)}
+    </ul> : <p>None of your friends have saved this event yet.</p>}
+    <p className="event-feed-note">Friends show here when they save the event to their calendar. You can hide your own saved events from friends in Privacy settings.</p>
+  </section>
+}
+
 function LoadError({ error, retry }) {
   return <div className="study-notice study-notice--error" role="alert"><p>{error}</p><button className="button button--secondary" onClick={retry}>Try again</button></div>
 }
@@ -162,6 +182,7 @@ export function EventsPage() {
       <label className="field"><span className="field__label">Category</span><select name="category" defaultValue={params.get('category') || ''}><option value="">All categories</option>{[...new Set([...(data?.categories || []), ...(params.get('category') ? [params.get('category')] : [])])].map((category) => <option key={category}>{category}</option>)}</select></label>
       <label className="field"><span className="field__label">Campus</span><select name="campus" defaultValue={params.get('campus') || ''}><option value="">All campuses</option>{CAMPUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className="event-career"><input type="checkbox" name="career" value="true" defaultChecked={params.get('career') === 'true'} /> Career development</label>
+      <label className="event-career"><input type="checkbox" name="friends" value="true" defaultChecked={params.get('friends') === 'true'} /> Friends going</label>
       <button className="button button--primary">Apply filters</button>
       <button className="button button--secondary" type="button" onClick={() => setParams({})}>Clear filters</button>
     </form>
@@ -183,6 +204,7 @@ export function EventsPage() {
         <p>{event.host || 'NYU Engage'}</p>
         <p className="event-location"><MapPin size={15} aria-hidden="true" />{event.location || 'See Engage for location'}{event.campus && event.campus !== 'other' && <span className="event-campus"> · {event.campus_label}</span>}</p>
         <p className="event-categories">{event.categories.join(' · ')}</p>
+        {event.friends_going_count > 0 && <p className="event-friends-count"><Users size={14} aria-hidden="true" /> {friendsGoingText(event.friends_going_count)}</p>}
         <NavLink className="text-link" to={`/events/${event.id}`}>View event</NavLink>
       </article>)}</section>
       {data.pages > 1 && <nav className="event-pagination" aria-label="Events pages"><button className="button button--secondary" disabled={data.page <= 1} onClick={() => page(data.page - 1)}>Previous</button><span>Page {data.page} of {data.pages}</span><button className="button button--secondary" disabled={data.page >= data.pages} onClick={() => page(data.page + 1)}>Next</button></nav>}
@@ -213,6 +235,7 @@ export function EventDetailPage() {
       <p><strong>Starts:</strong> {formatDate(event.starts_at, true)}</p><p><strong>Ends:</strong> {formatDate(event.ends_at, true)}</p>
       <p><strong>Location:</strong> {event.location || 'See Engage for location'}</p>{event.campus && event.campus !== 'other' && <p><strong>Campus:</strong> {event.campus_label}</p>}<p><strong>Host:</strong> {event.host || 'NYU Engage'}</p>
       <p className="event-categories">{event.categories.join(' · ')}</p>
+      {event.friends_going && <FriendsGoing friends={event.friends_going} />}
       <SaveEventButton key={`${event.id}-${event.is_saved}`} event={event} />
       {isUpcoming(event) && (inviting
         ? <InvitePanel event={event} onInvited={() => setEvent((current) => ({ ...current, is_saved: true }))} onClose={() => setInviting(false)} />

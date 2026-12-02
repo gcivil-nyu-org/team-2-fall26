@@ -12,6 +12,19 @@ export const PRIVACY_OPTIONS = [
   { name: 'show_profile_picture', label: 'Profile photo', short: 'photo', description: 'Others see your initial instead when this is off.' },
 ]
 
+// #27: not about the profile, so it's kept out of the profile summary above
+// and gets its own line.
+export const EVENT_ATTENDANCE_OPTION = {
+  name: 'show_event_attendance', label: 'Events I’m going to',
+  description: 'Friends see you under “Friends going” on events you save to your calendar.',
+}
+
+export function eventAttendanceSummary(settings) {
+  return settings.show_event_attendance
+    ? 'Friends can see which NYU events you’ve saved to your calendar.'
+    : 'Friends can’t see which NYU events you’ve saved.'
+}
+
 function joinList(items) {
   if (items.length <= 1) return items.join('')
   return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`
@@ -50,6 +63,7 @@ export default function PrivacySettings() {
         show_email: data.user.show_email !== false,
         show_bio: data.user.show_bio !== false,
         show_profile_picture: data.user.show_profile_picture !== false,
+        show_event_attendance: data.user.show_event_attendance !== false,
       }
       setSaved(loaded)
       setDraft(loaded)
@@ -107,6 +121,13 @@ export default function PrivacySettings() {
             </span>
             <input type="checkbox" role="switch" className="privacy-switch" name={option.name} checked={draft[option.name]} onChange={toggle} />
           </label>)}
+          <label className="privacy-option">
+            <span className="privacy-option__copy">
+              <strong>Show friends the {EVENT_ATTENDANCE_OPTION.label.toLowerCase()}</strong>
+              <small>{EVENT_ATTENDANCE_OPTION.description}</small>
+            </span>
+            <input type="checkbox" role="switch" className="privacy-switch" name={EVENT_ATTENDANCE_OPTION.name} checked={draft.show_event_attendance} onChange={toggle} />
+          </label>
         </div>
         {!draft.show_email && !hasName && <NameNote />}
         <div className="form-actions">
@@ -116,6 +137,7 @@ export default function PrivacySettings() {
       </form> : <>
         {justSaved && <div className="form-alert form-alert--success" role="status">Your privacy settings have been saved.</div>}
         <p>{privacySummary(saved)}</p>
+        <p>{eventAttendanceSummary(saved)}</p>
         {!saved.show_email && !hasName && <NameNote />}
         <button className="button button--secondary" onClick={() => setOpen(true)}>Edit privacy</button>
       </>}

@@ -96,14 +96,15 @@ describe('privacy settings on the Account settings page', () => {
     mockProfile({ show_bio: false })
     render(<MemoryRouter><PrivacySettings /></MemoryRouter>)
     await openPrivacy(user)
-    expect(screen.getAllByRole('switch')).toHaveLength(3)
+    // Email, bio and photo, plus the events switch (#27).
+    expect(screen.getAllByRole('switch')).toHaveLength(4)
     expect(screen.getByRole('switch', { name: /show my email address/i })).toBeChecked()
     expect(screen.getByRole('switch', { name: /show my bio/i })).not.toBeChecked()
     expect(screen.getByRole('switch', { name: /show my profile photo/i })).toBeChecked()
     expect(screen.getByText(/your name is always visible/i)).toBeInTheDocument()
   })
 
-  test('saving sends all three choices, then collapses with the new summary and a confirmation', async () => {
+  test('saving sends every choice, then collapses with the new summary and a confirmation', async () => {
     const user = userEvent.setup()
     const onPrivacy = vi.fn(async () => ({ user: profile }))
     mockProfile({}, onPrivacy)
@@ -119,8 +120,30 @@ describe('privacy settings on the Account settings page', () => {
     expect(screen.queryByRole('switch')).not.toBeInTheDocument()
     expect(onPrivacy).toHaveBeenCalledWith(expect.objectContaining({
       method: 'PUT',
-      body: { show_email: false, show_bio: false, show_profile_picture: true },
+      body: { show_email: false, show_bio: false, show_profile_picture: true, show_event_attendance: true },
     }))
+  })
+
+  // #27: friends see which events you've saved, unless you turn it off.
+  test('the events switch is on by default and says so in the summary', async () => {
+    const user = userEvent.setup()
+    mockProfile()
+    render(<MemoryRouter><PrivacySettings /></MemoryRouter>)
+    expect(await screen.findByText(/friends can see which nyu events you’ve saved/i)).toBeInTheDocument()
+    await openPrivacy(user)
+    expect(screen.getByRole('switch', { name: /show friends the events i’m going to/i })).toBeChecked()
+  })
+
+  test('turning off the events switch is saved and summarised', async () => {
+    const user = userEvent.setup()
+    const onPrivacy = vi.fn(async () => ({ user: profile }))
+    mockProfile({}, onPrivacy)
+    render(<MemoryRouter><PrivacySettings /></MemoryRouter>)
+    await openPrivacy(user)
+    await user.click(screen.getByRole('switch', { name: /show friends the events i’m going to/i }))
+    await user.click(screen.getByRole('button', { name: /save privacy settings/i }))
+    expect(await screen.findByText(/friends can’t see which nyu events you’ve saved/i)).toBeInTheDocument()
+    expect(onPrivacy).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ show_event_attendance: false }) }))
   })
 
   test('nothing is sent until the student saves', async () => {

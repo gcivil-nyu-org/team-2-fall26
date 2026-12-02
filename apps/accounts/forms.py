@@ -78,7 +78,7 @@ class ProfileForm(forms.ModelForm):
 class PrivacySettingsForm(forms.ModelForm):
     class Meta:
         model = User
-        fields = ['show_email', 'show_bio', 'show_profile_picture']
+        fields = ['show_email', 'show_bio', 'show_profile_picture', 'show_event_attendance']
 
 
 class ProfilePictureForm(forms.ModelForm):

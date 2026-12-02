@@ -19,6 +19,10 @@ class User(AbstractUser):
     show_email = models.BooleanField(default=True)
     show_bio = models.BooleanField(default=True)
     show_profile_picture = models.BooleanField(default=True)
+    # #27: friends can see which NYU events you've saved to your calendar
+    # ("going"). On by default like the fields above; turning it off leaves you
+    # out of every friend's "Friends going" list and count.
+    show_event_attendance = models.BooleanField(default=True)
     # Notification preferences (#37). Defaults match how reminders behaved
     # before this existed: on, one hour ahead.
     study_reminders_enabled = models.BooleanField(default=True)
