@@ -117,6 +117,102 @@ test('explains what the career filter includes', async () => {
   expect(await screen.findByText(/titles mention careers, resumes, internships/)).toBeInTheDocument()
 })
 
+test('filters by campus together with the other filters (#26)', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api).mockResolvedValue(result)
+  renderList()
+  await screen.findByText('1 event found')
+  const campus = screen.getByLabelText('Campus')
+  expect([...campus.options].map((option) => option.textContent)).toEqual(['All campuses', 'Washington Square', 'Brooklyn (Tandon)', 'Online', 'Other or not listed'])
+  await user.selectOptions(campus, 'brooklyn')
+  await user.selectOptions(screen.getByLabelText('Category'), event.categories[0])
+  await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+  await waitFor(() => expect(vi.mocked(api).mock.calls.at(-1)[0]).toContain('campus=brooklyn'))
+  const query = new URLSearchParams(vi.mocked(api).mock.calls.at(-1)[0].split('?')[1])
+  expect(query.get('category')).toBe(event.categories[0])
+  expect(await screen.findByText(/Campus is worked out from each event’s location/)).toBeInTheDocument()
+  expect(screen.getByLabelText('Campus')).toHaveValue('brooklyn')
+})
+
+test('shows each event’s campus, but not "Other" (#26)', async () => {
+  vi.mocked(api).mockResolvedValue({ ...result, count: 2, events: [
+    { ...event, campus: 'washington-square', campus_label: 'Washington Square' },
+    { ...event, id: 2, title: 'Museum trip', location: 'The Met', campus: 'other', campus_label: 'Other or not listed' },
+  ] })
+  renderList()
+  const kimmel = (await screen.findByRole('heading', { name: 'Career workshop' })).closest('article')
+  const museum = screen.getByRole('heading', { name: 'Museum trip' }).closest('article')
+  expect(kimmel).toHaveTextContent('Washington Square')
+  expect(museum).not.toHaveTextContent('Other or not listed')
+})
+
+test('the event page shows the campus (#26)', async () => {
+  vi.mocked(api).mockResolvedValue({ event: { ...event, campus: 'brooklyn', campus_label: 'Brooklyn (Tandon)' } })
+  render(<MemoryRouter initialEntries={['/events/1']}><Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes></MemoryRouter>)
+  expect(await screen.findByText('Brooklyn (Tandon)')).toBeInTheDocument()
+})
+
+describe('inviting a friend to an event (#25)', () => {
+  const upcoming = { ...event, starts_at: new Date(Date.now() + 86_400_000).toISOString(), ends_at: new Date(Date.now() + 90_000_000).toISOString(), is_saved: false }
+  const kim = { id: 4, email: 'kim@nyu.edu', first_name: 'Kim', last_name: '' }
+
+  function renderDetail(detail, friends = [kim]) {
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === '/social/friends/') return { friends }
+      if (path.endsWith('/invite/')) return { message: { id: 1 }, saved: true }
+      return { event: detail }
+    })
+    return render(<MemoryRouter initialEntries={['/events/1']}><Routes>
+      <Route path="/events/:eventId" element={<EventDetailPage />} />
+    </Routes></MemoryRouter>)
+  }
+
+  test('sends the invite with a note and saves the event to your calendar', async () => {
+    const user = userEvent.setup()
+    renderDetail(upcoming)
+    await user.click(await screen.findByRole('button', { name: 'Invite a friend' }))
+    await user.selectOptions(await screen.findByLabelText('Invite'), '4')
+    await user.type(screen.getByLabelText(/Note/), 'Want to go?')
+    await user.click(screen.getByRole('button', { name: 'Send invite' }))
+    expect(vi.mocked(api)).toHaveBeenCalledWith('/events/1/invite/', { method: 'POST', body: { friend_id: 4, note: 'Want to go?' } })
+    expect(await screen.findByText('Invited Kim. The event is also on your calendar.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Open conversation' })).toHaveAttribute('href', '/messages/4')
+    expect(screen.getByRole('button', { name: 'Remove from calendar' })).toBeInTheDocument()
+  })
+
+  test('shows the error when the invite fails', async () => {
+    const user = userEvent.setup()
+    renderDetail(upcoming)
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (path === '/social/friends/') return { friends: [kim] }
+      if (path.endsWith('/invite/')) throw Object.assign(new Error('Bad'), { errors: { friend_id: ['Choose a friend to invite.'] } })
+      return { event: upcoming }
+    })
+    await user.click(await screen.findByRole('button', { name: 'Invite a friend' }))
+    await user.selectOptions(await screen.findByLabelText('Invite'), '4')
+    await user.click(screen.getByRole('button', { name: 'Send invite' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose a friend to invite.')
+  })
+
+  test('points you to Friends when you have none', async () => {
+    const user = userEvent.setup()
+    renderDetail(upcoming, [])
+    await user.click(await screen.findByRole('button', { name: 'Invite a friend' }))
+    expect(await screen.findByText('Add a friend to invite them to events.')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Find friends' })).toHaveAttribute('href', '/friends')
+  })
+
+  test('is not offered for cancelled or past events', async () => {
+    renderDetail({ ...upcoming, status: 'cancelled' })
+    await screen.findByRole('heading', { name: 'Career workshop' })
+    expect(screen.queryByRole('button', { name: 'Invite a friend' })).not.toBeInTheDocument()
+    cleanup()
+    renderDetail({ ...upcoming, starts_at: '2026-01-01T15:00:00Z' })
+    await screen.findByRole('heading', { name: 'Career workshop' })
+    expect(screen.queryByRole('button', { name: 'Invite a friend' })).not.toBeInTheDocument()
+  })
+})
+
 describe('friends going to an event (#27)', () => {
   const sam = { id: 2, friendship_id: 11, first_name: 'Sam', last_name: 'Lee', email: 'sam@nyu.edu', profile_picture: null }
   const kim = { id: 3, friendship_id: 12, first_name: 'Kim', last_name: '', email: null, profile_picture: null }

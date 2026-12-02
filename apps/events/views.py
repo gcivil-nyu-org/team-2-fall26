@@ -1,7 +1,9 @@
+import json
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Coalesce
 from django.http import JsonResponse
@@ -10,9 +12,12 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_http_methods
 
-from apps.social.models import FriendRequest
-from apps.social.views import _display_name, _user_summary
+from apps.accounts.models import User
+from apps.social.models import DirectMessage, FriendRequest
+from apps.social.views import _display_name, _message_payload, _user_summary
 
+from .campus import CAMPUS_CHOICES
+from .forms import InviteFriendForm
 from .models import Event, EventCategory, EventFeedState, SavedEvent
 
 EASTERN = ZoneInfo('America/New_York')
@@ -51,6 +56,8 @@ def payload(event, detail=False):
         'location': event.location, 'host': event.host, 'status': event.status,
         'categories': [category.name for category in event.categories.all()],
         'is_career': event.is_career,
+        'campus': event.campus,
+        'campus_label': event.get_campus_display(),
         'friends_going_count': getattr(event, 'friends_going_count', 0),
     }
     if detail:
@@ -96,6 +103,11 @@ def events_view(request):
         events = events.filter(categories__name=request.GET['category'])
     if request.GET.get('career') == 'true':
         events = events.filter(is_career=True)
+    campus = request.GET.get('campus', '')
+    if campus:
+        if campus not in dict(CAMPUS_CHOICES):
+            return JsonResponse({'detail': 'Choose a valid campus.'}, status=400)
+        events = events.filter(campus=campus)
     if request.GET.get('friends') == 'true':
         events = events.filter(Exists(friends_saves))
     try:
@@ -142,3 +154,46 @@ def save_event_view(request, pk):
         return JsonResponse({'detail': 'Only upcoming confirmed events can be saved.'}, status=400)
     SavedEvent.objects.get_or_create(owner=request.user, event=event)
     return JsonResponse({'saved': True})
+
+
+def _is_upcoming(event):
+    return event.status == 'confirmed' and event.starts_at > timezone.now()
+
+
+@require_http_methods(['POST'])
+def invite_event_view(request, pk):
+    # #25: invite a friend to an upcoming event. The invite arrives as a
+    # message in your conversation with them, where they can save the event
+    # to their own calendar. Inviting also saves it to yours, since you're
+    # going. Only accepted friends can be invited; anyone else is a 404, as
+    # for sharing a post (#22).
+    if not request.user.is_authenticated:
+        return JsonResponse({'detail': 'Authentication required.'}, status=401)
+    event = Event.objects.filter(pk=pk).first()
+    if event is None:
+        return JsonResponse({'detail': 'Event not found.'}, status=404)
+    if not _is_upcoming(event):
+        return JsonResponse({'detail': 'You can only invite friends to upcoming events.'}, status=400)
+    try:
+        body = json.loads(request.body or b'{}')
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'detail': 'Invalid JSON.'}, status=400)
+    if not isinstance(body, dict):
+        return JsonResponse({'detail': 'Invalid JSON.'}, status=400)
+    if isinstance(body.get('friend_id'), bool):
+        return JsonResponse({'errors': {'friend_id': ['Choose a friend to invite.']}}, status=400)
+    if body.get('note') is not None and not isinstance(body['note'], str):
+        return JsonResponse({'errors': {'note': ['Enter a valid note.']}}, status=400)
+    form = InviteFriendForm(body)
+    if not form.is_valid():
+        return JsonResponse({'errors': {field: list(errors) for field, errors in form.errors.items()}}, status=400)
+    friend = User.objects.filter(is_active=True).exclude(pk=request.user.pk).filter(pk=form.cleaned_data['friend_id']).first()
+    if friend is None or not FriendRequest.objects.accepted().between(request.user, friend).exists():
+        return JsonResponse({'detail': 'You can only invite your friends.'}, status=404)
+    with transaction.atomic():
+        message = DirectMessage.objects.create(
+            sender=request.user, recipient=friend, body=form.cleaned_data['note'],
+            shared_event=event, shares_event=True,
+        )
+        SavedEvent.objects.get_or_create(owner=request.user, event=event)
+    return JsonResponse({'message': _message_payload(message, request.user), 'saved': True}, status=201)

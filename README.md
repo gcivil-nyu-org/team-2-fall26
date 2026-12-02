@@ -205,6 +205,22 @@ buildable as those stories are worded unless the team adds real,
 user-chosen usernames as their own feature first; in the meantime, name and
 email are the only real identifiers these stories can use.
 
+## Inviting a friend to an NYU event (#25)
+
+On an upcoming event's page, **Invite a friend** lets a student pick one of
+their friends and add an optional note. The invite arrives as a message in
+their conversation (and counts toward the friend's unread-messages badge),
+showing the event's title, time, location and host with a link to the event.
+The friend accepts by pressing **Save to calendar** on the invite, which puts
+the event on their own calendar. Sending an invite also saves the event to
+the inviter's calendar, since they're going.
+
+`POST /api/events/<eventId>/invite/` takes `friend_id` and an optional
+`note`. It only works for confirmed events that haven't started (400
+otherwise), and only for accepted friends: anyone else is a 404, as for
+sharing a food post (#22). If the event is later cancelled the invite says
+so; if it disappears, the invite says it is no longer available.
+
 ## Privacy settings (#31)
 
 Students choose what other students can see about them from the **Privacy** section at the top of **Account settings** (click **Edit privacy** to open the switches). Three things can be hidden independently: **email address**, **bio**, and **profile photo**. Everything is visible by default, which is how the app behaved before this existed. A student's **name is always visible**, so friends and friend requests can still tell who is who.

@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
 
+from .campus import BROOKLYN, ONLINE, OTHER, WASHINGTON_SQUARE, campus_for
 from .engage import CAREER_CATEGORY, FeedError, is_career_event, MAX_FEED_BYTES, NoRedirects, parse_feed, sync_feed
 from .models import Event, EventFeedState
 
@@ -17,11 +18,11 @@ NOW = datetime(2026, 11, 16, 12, tzinfo=dt_timezone.utc)
 
 def item(source_id='123', title='Career workshop', start='Mon, 16 Nov 2026 23:00:00 GMT',
          end='Tue, 17 Nov 2026 01:00:00 GMT', status='confirmed', category=CAREER_CATEGORY,
-         description='<p>Meet employers.</p><script>alert(1)</script>', url=None):
+         description='<p>Meet employers.</p><script>alert(1)</script>', url=None, location='Brooklyn'):
     return f'''<item><title>{title}</title><link>{url or f'https://engage.nyu.edu/event/{source_id}'}</link>
     <description><![CDATA[{description}]]></description><category>{escape(category)}</category>
     <start xmlns="events">{start}</start><end xmlns="events">{end}</end>
-    <location xmlns="events">Brooklyn</location><host xmlns="events">Career Hub</host>
+    <location xmlns="events">{escape(location)}</location><host xmlns="events">Career Hub</host>
     <status xmlns="events">{status}</status></item>'''
 
 
@@ -113,6 +114,39 @@ class CareerEventTests(SimpleTestCase):
                 self.assertFalse(is_career_event(title, ['Social']))
 
 
+class CampusTests(SimpleTestCase):
+    # #26: real locations from the Engage feed.
+    def test_washington_square(self):
+        for location in ('Kimmel 802', 'KIMMEL CENTER FOR UNIVERSITY LIFE - KC 905/907', 'GCASL 461', 'GC 269',
+                         'Global Center for Academic and Spiritual Life, Room 288', 'LL2 Bobst Library',
+                         '25 W 4th St, 3rd Floor, Room 327', '194 Mercer, Room 208', '19 UP, Room 222',
+                         '7 East 12th Street', 'KMC 2-65', 'Silver Center, 104', 'WWH 13th-floor Lounge',
+                         '721 Broadway', '18 Washington Place, Room LL04', 'UC-25', 'UC-50 (Paulson Auditorium)',
+                         'Meyer 626', 'Washington Square Park', 'Eisner & Lubin Auditorium'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), WASHINGTON_SQUARE)
+
+    def test_brooklyn(self):
+        for location in ('2 MTC Rm. 801', 'Tandon Prayer Room 2MTC Rm 807', '6MTC Jasper Kane Entrance',
+                         'Room 203 at 6 MetroTech Center', '2 metro tech RM 1054', '370 Jay St. Rm. 1201',
+                         '370 J, room 1201', 'C2Smart Room RH460', 'NYU MakerSpace',
+                         'Sony October Audio Institute Studio in the media commons'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), BROOKLYN)
+
+    def test_online(self):
+        for location in ('https://nyu.zoom.us/j/4406557186', 'Zoom', 'https://meet.google.com/abc-defg-hij', 'Online',
+                         'Kimmel 802 or on Zoom'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), ONLINE)
+
+    def test_places_that_cannot_be_placed_safely_are_other(self):
+        for location in ('', None, 'The Metropolitan Museum of Art', 'Roebling Rink at Brooklyn Bridge Park',
+                         'Bryant Park', 'T-201', 'Room 825', '1 Broadway Theatre', '345 East 24th St'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), OTHER)
+
+
 @patch('apps.events.views.timezone.now', return_value=NOW)
 class EventAPITests(TestCase):
     def setUp(self):
@@ -199,6 +233,43 @@ class EventAPITests(TestCase):
         self.assertTrue(Event.objects.get(source_id='456').is_career)
         sync_feed(feed(item('456', title='Art tour', category='Arts')))
         self.assertFalse(Event.objects.get(source_id='456').is_career)
+
+    def test_campus_filter(self, now):
+        sync_feed(feed(
+            item('601', title='Kimmel mixer', location='Kimmel 802', category='Social'),
+            item('602', title='Tandon hack night', location='6 MetroTech Center', category='Social'),
+            item('603', title='Zoom panel', location='https://nyu.zoom.us/j/123', category='Arts'),
+            item('604', title='Museum trip', location='The Metropolitan Museum of Art', category='Arts'),
+        ))
+        def titles(**params):
+            return {event['title'] for event in self.client.get('/api/events/', params).json()['events']}
+        self.assertEqual(titles(campus='washington-square'), {'Kimmel mixer'})
+        self.assertEqual(titles(campus='brooklyn'), {'Tandon hack night'})
+        self.assertEqual(titles(campus='online'), {'Zoom panel'})
+        # "Brooklyn" alone isn't a campus, so the default test events are "other".
+        self.assertEqual(titles(campus='other'), {'Museum trip', 'Career workshop', 'Art tour'})
+        self.assertEqual(titles(campus='online', category='Arts'), {'Zoom panel'})
+        self.assertEqual(titles(campus='brooklyn', category='Arts'), set())
+        self.assertEqual(titles(campus='washington-square', q='mixer', date_from='2026-11-16'), {'Kimmel mixer'})
+
+    def test_each_event_says_its_campus(self, now):
+        sync_feed(feed(item('601', title='Kimmel mixer', location='Kimmel 802')))
+        data = self.client.get('/api/events/', {'campus': 'washington-square'}).json()
+        self.assertEqual(data['events'][0]['campus'], 'washington-square')
+        self.assertEqual(data['events'][0]['campus_label'], 'Washington Square')
+        event = Event.objects.get(source_id='601')
+        self.assertEqual(self.client.get(f'/api/events/{event.pk}/').json()['event']['campus_label'], 'Washington Square')
+
+    def test_an_unknown_campus_is_400(self, now):
+        response = self.client.get('/api/events/', {'campus': 'abu-dhabi'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['detail'], 'Choose a valid campus.')
+
+    def test_resync_updates_the_campus_when_the_location_changes(self, now):
+        sync_feed(feed(item('456', title='Art tour', category='Arts', location='GCASL 461')))
+        self.assertEqual(Event.objects.get(source_id='456').campus, WASHINGTON_SQUARE)
+        sync_feed(feed(item('456', title='Art tour', category='Arts', location='2 MTC Rm 801')))
+        self.assertEqual(Event.objects.get(source_id='456').campus, BROOKLYN)
 
     def test_date_filter_uses_eastern_day_not_utc_day(self, now):
         # End is Nov 17 UTC, but both start/end occur on Nov 16 Eastern.
@@ -303,6 +374,151 @@ class CareerBackfillTests(TestCase):
         Event.objects.update(is_career=False)
         import_module('apps.events.migrations.0003_event_is_career').mark_career_events(apps, None)
         self.assertEqual(set(Event.objects.filter(is_career=True).values_list('source_id', flat=True)), {'123', '457'})
+
+
+class CampusBackfillTests(TestCase):
+    def test_migration_places_events_imported_before_the_campus_field(self):
+        from importlib import import_module
+
+        from django.apps import apps
+
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(item('1', location='Kimmel 802'), item('2', location='2 MTC Rm 801'),
+                           item('3', location='Zoom'), item('4', location='Bryant Park')))
+        Event.objects.update(campus=OTHER)
+        import_module('apps.events.migrations.0004_event_campus').set_campuses(apps, None)
+        self.assertEqual(dict(Event.objects.values_list('source_id', 'campus')),
+                         {'1': WASHINGTON_SQUARE, '2': BROOKLYN, '3': ONLINE, '4': OTHER})
+
+
+@patch('apps.events.views.timezone.now', return_value=NOW)
+class InviteEventTests(TestCase):
+    # #25: invite a friend to an NYU event.
+    def setUp(self):
+        from apps.social.models import FriendRequest
+
+        User = get_user_model()
+        self.sam = User.objects.create_user(username='sam', email='sam@nyu.edu', first_name='Sam')
+        self.kim = User.objects.create_user(username='kim', email='kim@nyu.edu', first_name='Kim')
+        self.stranger = User.objects.create_user(username='lee', email='lee@nyu.edu')
+        FriendRequest.objects.create(sender=self.sam, recipient=self.kim).accept()
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(item(), item('789', status='cancelled'),
+                           item('888', start='Sun, 15 Nov 2026 12:00:00 GMT', end='Sun, 15 Nov 2026 13:00:00 GMT')))
+        self.event = Event.objects.get(source_id='123')
+        self.client.force_login(self.sam)
+
+    def invite(self, event=None, **body):
+        return self.client.post(f'/api/events/{(event or self.event).pk}/invite/',
+                                {'friend_id': self.kim.pk, **body}, content_type='application/json')
+
+    def conversation(self, viewer, friend):
+        self.client.force_login(viewer)
+        return self.client.get(f'/api/social/messages/{friend.pk}/').json()['messages']
+
+    def test_inviting_a_friend_sends_the_event_as_a_message(self, now):
+        from apps.social.models import DirectMessage
+
+        response = self.invite(note='Want to go together?')
+        self.assertEqual(response.status_code, 201)
+        shared = response.json()['message']['shared_event']
+        self.assertEqual(shared['id'], self.event.pk)
+        self.assertEqual(shared['title'], 'Career workshop')
+        self.assertTrue(shared['available'])
+        message = DirectMessage.objects.get()
+        self.assertEqual((message.sender, message.recipient, message.body), (self.sam, self.kim, 'Want to go together?'))
+        self.assertTrue(message.shares_event)
+
+    def test_the_note_is_optional(self, now):
+        response = self.invite()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()['message']['body'], '')
+
+    def test_inviting_saves_the_event_to_your_own_calendar_once(self, now):
+        from .models import SavedEvent
+
+        self.client.put(f'/api/events/{self.event.pk}/save/')
+        self.assertTrue(self.invite().json()['saved'])
+        self.invite()
+        self.assertEqual(SavedEvent.objects.filter(owner=self.sam, event=self.event).count(), 1)
+        self.assertFalse(SavedEvent.objects.filter(owner=self.kim).exists())
+
+    def test_the_friend_sees_the_invite_and_can_save_it_to_their_calendar(self, now):
+        self.invite(note='Join me?')
+        messages = self.conversation(self.kim, self.sam)
+        self.assertEqual(len(messages), 1)
+        shared = messages[0]['shared_event']
+        self.assertEqual(shared['title'], 'Career workshop')
+        self.assertEqual(shared['location'], 'Brooklyn')
+        self.assertFalse(shared['is_saved'])
+        self.assertFalse(messages[0]['is_mine'])
+        self.assertEqual(self.client.put(f'/api/events/{self.event.pk}/save/').json(), {'saved': True})
+        self.assertTrue(self.conversation(self.kim, self.sam)[0]['shared_event']['is_saved'])
+        # Each person's is_saved is their own.
+        self.assertTrue(self.conversation(self.sam, self.kim)[0]['shared_event']['is_saved'])
+
+    def test_an_invite_counts_as_an_unread_message(self, now):
+        self.invite()
+        self.client.force_login(self.kim)
+        self.assertEqual(self.client.get('/api/social/alerts/').json()['unread_messages'], 1)
+
+    def test_only_friends_can_be_invited(self, now):
+        from apps.social.models import DirectMessage
+
+        for friend_id in (self.stranger.pk, self.sam.pk, 99999):
+            with self.subTest(friend_id=friend_id):
+                self.assertEqual(self.invite(friend_id=friend_id).status_code, 404)
+        self.kim.is_active = False
+        self.kim.save()
+        self.assertEqual(self.invite().status_code, 404)
+        self.assertFalse(DirectMessage.objects.exists())
+
+    def test_only_upcoming_confirmed_events(self, now):
+        from .models import SavedEvent
+
+        for source_id in ('789', '888'):
+            with self.subTest(source_id=source_id):
+                response = self.invite(Event.objects.get(source_id=source_id))
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['detail'], 'You can only invite friends to upcoming events.')
+        self.assertFalse(SavedEvent.objects.exists())
+        self.assertEqual(self.client.post('/api/events/99999/invite/', {'friend_id': self.kim.pk},
+                                          content_type='application/json').status_code, 404)
+
+    def test_bad_requests(self, now):
+        url = f'/api/events/{self.event.pk}/invite/'
+        self.assertEqual(self.client.post(url, 'not json', content_type='application/json').status_code, 400)
+        self.assertEqual(self.client.post(url, [1], content_type='application/json').status_code, 400)
+        for body, field in (({'friend_id': True}, 'friend_id'), ({'friend_id': ''}, 'friend_id'), ({}, 'friend_id'),
+                            ({'friend_id': self.kim.pk, 'note': 5}, 'note'),
+                            ({'friend_id': self.kim.pk, 'note': 'x' * 2001}, 'note')):
+            with self.subTest(body=body):
+                response = self.client.post(url, body, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(field, response.json()['errors'])
+
+    def test_sign_in_and_post_are_required(self, now):
+        self.assertEqual(self.client.get(f'/api/events/{self.event.pk}/invite/').status_code, 405)
+        self.client.logout()
+        self.assertEqual(self.invite().status_code, 401)
+
+    def test_a_cancelled_event_still_shows_in_the_conversation_as_cancelled(self, now):
+        self.invite()
+        Event.objects.filter(pk=self.event.pk).update(status='cancelled')
+        shared = self.conversation(self.kim, self.sam)[0]['shared_event']
+        self.assertTrue(shared['available'])
+        self.assertEqual(shared['status'], 'cancelled')
+
+    def test_an_event_that_no_longer_exists_is_unavailable(self, now):
+        self.invite(note='Still keen?')
+        self.event.delete()
+        message = self.conversation(self.kim, self.sam)[0]
+        self.assertEqual(message['shared_event'], {'available': False})
+        self.assertEqual(message['body'], 'Still keen?')
+
+    def test_plain_messages_and_shared_posts_have_no_event(self, now):
+        self.client.post(f'/api/social/messages/{self.kim.pk}/', {'body': 'Hi'}, content_type='application/json')
+        self.assertIsNone(self.conversation(self.sam, self.kim)[0]['shared_event'])
 
 
 @patch('apps.events.views.timezone.now', return_value=NOW)
