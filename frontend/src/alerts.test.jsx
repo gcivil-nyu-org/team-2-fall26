@@ -34,10 +34,13 @@ function renderShell() {
 }
 
 function mockAlerts(first, ...rest) {
-  const mock = vi.mocked(realApi)
-  mock.mockResolvedValueOnce(first)
-  rest.forEach((next) => mock.mockResolvedValueOnce(next))
-  mock.mockResolvedValue(rest.at(-1) ?? first)
+  // The announcement banner (#55) also asks the API for something; only the
+  // alert counts follow the given sequence.
+  const queue = [first, ...rest]
+  vi.mocked(realApi).mockImplementation(async (path) => {
+    if (path === '/announcement/') return { announcement: null }
+    return queue.length > 1 ? queue.shift() : queue[0]
+  })
 }
 
 // #37: counts on Friends and Messages in the sidebar.
@@ -119,7 +122,8 @@ describe('sidebar alert badges', () => {
     await screen.findByRole('link', { name: /friends.*1 pending/i })
     await user.click(screen.getByRole('button', { name: 'go to messages' }))
     expect(await screen.findByRole('link', { name: 'Friends' })).toBeInTheDocument()
-    expect(realApi).toHaveBeenCalledTimes(2)
+    const alertCalls = vi.mocked(realApi).mock.calls.filter(([path]) => path === '/social/alerts/')
+    expect(alertCalls).toHaveLength(2)
   })
 
   test('keeps itself current every 30 seconds while the app stays open', async () => {

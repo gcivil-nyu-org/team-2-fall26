@@ -7,6 +7,7 @@ app_name = 'api'
 
 urlpatterns = [
     path('session/', views.session_view, name='session'),
+    path('announcement/', views.announcement_view, name='announcement'),
     path('auth/login/', views.login_view, name='login'),
     path('auth/signup/', views.signup_view, name='signup'),
     path('auth/logout/', views.logout_view, name='logout'),

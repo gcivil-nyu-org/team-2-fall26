@@ -383,7 +383,28 @@ Pick the last 7, 30 or 90 days at the top. The page shows counts only, never wha
 - **Who can:** a category appears only for administrators who may already view that data in the admin (`view_user`, `view_foodpost`, `view_postcomment`, `view_contentreport`). The Administrators group has all four, so it sees everything. Staff with none of them get "permission denied".
 - **Students:** they cannot open it; the admin sends them to its sign-in page like every other admin URL. The page is read-only.
 
+## Managing community content (#58)
+
+Administrators view and manage what students can see under **Social > Food posts** and **Social > Post comments**, newest first. Removing content is described under "Removing inappropriate content" (#57).
+
+- **View:** each row shows the author, when it was posted, how many times students reported it, and its status: Visible, Removed, or Hidden (a deactivated account, or for a comment its post was removed). A post's row also shows how many comments it has and links to them, and a post's or comment's own page shows the full text.
+- **Search:** posts by place, description, cuisine, location or author (name or email); comments by text, post or author.
+- **Filter:** status (visible to students, hidden, removed), reported or never reported, cuisine and rating (posts), and date, plus the date browser above the list. Filters and search combine.
+- **Remove or restore:** select what you found and use the actions, or open one; the change shows for students right away.
+- **Who can:** viewing needs `view_foodpost` / `view_postcomment` and removing needs `remove_foodpost` / `remove_postcomment`. The Administrators group has all four. Students cannot open these pages, and the lists show only what the admin already could.
+
 No database migration is needed.
+
+## Platform settings (#55)
+
+Administrators manage platform-wide settings in the Django admin under **Accounts > Platform settings**. Today there is one group, the **announcement banner**: a message (up to 300 characters) shown at the top of every page for every signed-in student, in an Information or Warning style.
+
+- **View and update:** the page lists the settings, and **Save** applies them. A message is required to turn the announcement on. Turning it off keeps the message so it can be shown again later.
+- **Confirmation:** every save says exactly what changed (for example "announcement turned on, announcement message updated"), or says nothing changed. The page also shows whether the announcement is currently showing, and who made the last change and when. Each change is in the settings' **History** too.
+- **Persistence:** settings are stored in the database, so they stay in effect after refreshing, signing out or deploying. Students see a new or removed announcement the next time they open a page.
+- **Who can:** only administrators holding `view_platformsettings` (see the page) and `change_platformsettings` (update it). The Administrators group gets both automatically, and existing groups are updated after `migrate`. Staff who can only view see the page read-only. Students cannot open the admin page, and the only thing they can read is the announcement itself (`GET /api/announcement/`, sign-in required, read-only); they never see who changed it or when.
+
+Run `python manage.py migrate` to add the settings table.
 
 ## Database
 
