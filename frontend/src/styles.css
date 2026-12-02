@@ -590,8 +590,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .new-pill { justify-self: start; padding: .05rem .5rem; border-radius: 999px; background: var(--violet-soft); color: var(--violet); font-size: .68rem; font-weight: 700; }
 
 /* NYU Engage event discovery */
-.event-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 2fr; gap: 1rem; padding: 1.25rem; margin-bottom: 1.25rem; align-items: end; }
+.event-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 1.5fr 1.5fr; gap: 1rem; padding: 1.25rem; margin-bottom: 1.25rem; align-items: end; }
 .event-career { display: flex; align-items: center; gap: .5rem; font-size: .85rem; min-height: 40px; }
+.event-campus { color: var(--muted); }
 .event-career-badge { gap: .25rem; align-self: flex-start; width: fit-content; background: #eaf3fb; color: #356b94; }
 .event-feed-note { color: var(--muted); font-size: .8rem; line-height: 1.6; }
 .event-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }

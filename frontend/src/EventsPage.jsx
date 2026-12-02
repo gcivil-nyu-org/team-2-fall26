@@ -21,6 +21,15 @@ function CareerBadge() {
   return <span className="status-pill event-career-badge"><Briefcase size={12} aria-hidden="true" /> Career</span>
 }
 
+// #26: matches apps/events/campus.py. Campus is worked out from each event's
+// location text, since Engage has no campus field.
+export const CAMPUSES = [
+  ['washington-square', 'Washington Square'],
+  ['brooklyn', 'Brooklyn (Tandon)'],
+  ['online', 'Online'],
+  ['other', 'Other or not listed'],
+]
+
 function LoadError({ error, retry }) {
   return <div className="study-notice study-notice--error" role="alert"><p>{error}</p><button className="button button--secondary" onClick={retry}>Try again</button></div>
 }
@@ -69,6 +78,7 @@ export function EventsPage() {
       <label className="field"><span className="field__label">From date</span><input name="date_from" type="date" defaultValue={params.get('date_from') || ''} /></label>
       <label className="field"><span className="field__label">Through date</span><input name="date_to" type="date" defaultValue={params.get('date_to') || ''} /></label>
       <label className="field"><span className="field__label">Category</span><select name="category" defaultValue={params.get('category') || ''}><option value="">All categories</option>{[...new Set([...(data?.categories || []), ...(params.get('category') ? [params.get('category')] : [])])].map((category) => <option key={category}>{category}</option>)}</select></label>
+      <label className="field"><span className="field__label">Campus</span><select name="campus" defaultValue={params.get('campus') || ''}><option value="">All campuses</option>{CAMPUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
       <label className="event-career"><input type="checkbox" name="career" value="true" defaultChecked={params.get('career') === 'true'} /> Career development</label>
       <button className="button button--primary">Apply filters</button>
       <button className="button button--secondary" type="button" onClick={() => setParams({})}>Clear filters</button>
@@ -77,6 +87,7 @@ export function EventsPage() {
     {error && <LoadError error={error} retry={() => setAttempt((value) => value + 1)} />}
     {!loading && !error && data && <>
       <p className="event-feed-note">{data.last_synced_at ? `Last refreshed ${formatDate(data.last_synced_at, true)}. ` : 'Events have not been imported yet. '}{data.stale && data.last_synced_at && 'This list may be out of date. '}The public feed covers a limited date range; check Engage for more events.</p>
+      {params.get('campus') && <p className="event-feed-note">Campus is worked out from each event’s location on Engage, so a few events may be missing or listed under Other or not listed.</p>}
       {params.get('career') === 'true' && <p className="event-feed-note">Showing events tagged Professional &amp; Career Development or Professional Networking on Engage, plus events whose titles mention careers, resumes, internships, networking, info sessions, job fairs, LinkedIn or coffee chats. Some career events may still be missed.</p>}
       <p role="status">{data.count} {data.count === 1 ? 'event' : 'events'} found</p>
       <p className="event-feed-note">Only events that haven’t started yet are shown, soonest first.</p>
@@ -88,7 +99,7 @@ export function EventsPage() {
         <p>Ends {formatDate(event.ends_at, true)}</p>
         <SaveEventButton key={`${event.id}-${event.is_saved}`} event={event} />
         <p>{event.host || 'NYU Engage'}</p>
-        <p className="event-location"><MapPin size={15} aria-hidden="true" />{event.location || 'See Engage for location'}</p>
+        <p className="event-location"><MapPin size={15} aria-hidden="true" />{event.location || 'See Engage for location'}{event.campus && event.campus !== 'other' && <span className="event-campus"> · {event.campus_label}</span>}</p>
         <p className="event-categories">{event.categories.join(' · ')}</p>
         <NavLink className="text-link" to={`/events/${event.id}`}>View event</NavLink>
       </article>)}</section>
@@ -116,7 +127,7 @@ export function EventDetailPage() {
       <p className="kicker">NYU Engage</p>{event.is_career && <CareerBadge />}<h1>{event.title}</h1>
       {event.status === 'cancelled' && <p className="study-notice study-notice--error" role="alert">This event has been cancelled.</p>}
       <p><strong>Starts:</strong> {formatDate(event.starts_at, true)}</p><p><strong>Ends:</strong> {formatDate(event.ends_at, true)}</p>
-      <p><strong>Location:</strong> {event.location || 'See Engage for location'}</p><p><strong>Host:</strong> {event.host || 'NYU Engage'}</p>
+      <p><strong>Location:</strong> {event.location || 'See Engage for location'}</p>{event.campus && event.campus !== 'other' && <p><strong>Campus:</strong> {event.campus_label}</p>}<p><strong>Host:</strong> {event.host || 'NYU Engage'}</p>
       <p className="event-categories">{event.categories.join(' · ')}</p>
       <SaveEventButton key={`${event.id}-${event.is_saved}`} event={event} />
       <NavLink to="/calendar">View personal calendar</NavLink>

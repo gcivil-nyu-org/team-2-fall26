@@ -9,6 +9,7 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import SimpleTestCase, TestCase
 
+from .campus import BROOKLYN, ONLINE, OTHER, WASHINGTON_SQUARE, campus_for
 from .engage import CAREER_CATEGORY, FeedError, is_career_event, MAX_FEED_BYTES, NoRedirects, parse_feed, sync_feed
 from .models import Event, EventFeedState
 
@@ -17,11 +18,11 @@ NOW = datetime(2026, 11, 16, 12, tzinfo=dt_timezone.utc)
 
 def item(source_id='123', title='Career workshop', start='Mon, 16 Nov 2026 23:00:00 GMT',
          end='Tue, 17 Nov 2026 01:00:00 GMT', status='confirmed', category=CAREER_CATEGORY,
-         description='<p>Meet employers.</p><script>alert(1)</script>', url=None):
+         description='<p>Meet employers.</p><script>alert(1)</script>', url=None, location='Brooklyn'):
     return f'''<item><title>{title}</title><link>{url or f'https://engage.nyu.edu/event/{source_id}'}</link>
     <description><![CDATA[{description}]]></description><category>{escape(category)}</category>
     <start xmlns="events">{start}</start><end xmlns="events">{end}</end>
-    <location xmlns="events">Brooklyn</location><host xmlns="events">Career Hub</host>
+    <location xmlns="events">{escape(location)}</location><host xmlns="events">Career Hub</host>
     <status xmlns="events">{status}</status></item>'''
 
 
@@ -113,6 +114,39 @@ class CareerEventTests(SimpleTestCase):
                 self.assertFalse(is_career_event(title, ['Social']))
 
 
+class CampusTests(SimpleTestCase):
+    # #26: real locations from the Engage feed.
+    def test_washington_square(self):
+        for location in ('Kimmel 802', 'KIMMEL CENTER FOR UNIVERSITY LIFE - KC 905/907', 'GCASL 461', 'GC 269',
+                         'Global Center for Academic and Spiritual Life, Room 288', 'LL2 Bobst Library',
+                         '25 W 4th St, 3rd Floor, Room 327', '194 Mercer, Room 208', '19 UP, Room 222',
+                         '7 East 12th Street', 'KMC 2-65', 'Silver Center, 104', 'WWH 13th-floor Lounge',
+                         '721 Broadway', '18 Washington Place, Room LL04', 'UC-25', 'UC-50 (Paulson Auditorium)',
+                         'Meyer 626', 'Washington Square Park', 'Eisner & Lubin Auditorium'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), WASHINGTON_SQUARE)
+
+    def test_brooklyn(self):
+        for location in ('2 MTC Rm. 801', 'Tandon Prayer Room 2MTC Rm 807', '6MTC Jasper Kane Entrance',
+                         'Room 203 at 6 MetroTech Center', '2 metro tech RM 1054', '370 Jay St. Rm. 1201',
+                         '370 J, room 1201', 'C2Smart Room RH460', 'NYU MakerSpace',
+                         'Sony October Audio Institute Studio in the media commons'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), BROOKLYN)
+
+    def test_online(self):
+        for location in ('https://nyu.zoom.us/j/4406557186', 'Zoom', 'https://meet.google.com/abc-defg-hij', 'Online',
+                         'Kimmel 802 or on Zoom'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), ONLINE)
+
+    def test_places_that_cannot_be_placed_safely_are_other(self):
+        for location in ('', None, 'The Metropolitan Museum of Art', 'Roebling Rink at Brooklyn Bridge Park',
+                         'Bryant Park', 'T-201', 'Room 825', '1 Broadway Theatre', '345 East 24th St'):
+            with self.subTest(location=location):
+                self.assertEqual(campus_for(location), OTHER)
+
+
 @patch('apps.events.views.timezone.now', return_value=NOW)
 class EventAPITests(TestCase):
     def setUp(self):
@@ -199,6 +233,43 @@ class EventAPITests(TestCase):
         self.assertTrue(Event.objects.get(source_id='456').is_career)
         sync_feed(feed(item('456', title='Art tour', category='Arts')))
         self.assertFalse(Event.objects.get(source_id='456').is_career)
+
+    def test_campus_filter(self, now):
+        sync_feed(feed(
+            item('601', title='Kimmel mixer', location='Kimmel 802', category='Social'),
+            item('602', title='Tandon hack night', location='6 MetroTech Center', category='Social'),
+            item('603', title='Zoom panel', location='https://nyu.zoom.us/j/123', category='Arts'),
+            item('604', title='Museum trip', location='The Metropolitan Museum of Art', category='Arts'),
+        ))
+        def titles(**params):
+            return {event['title'] for event in self.client.get('/api/events/', params).json()['events']}
+        self.assertEqual(titles(campus='washington-square'), {'Kimmel mixer'})
+        self.assertEqual(titles(campus='brooklyn'), {'Tandon hack night'})
+        self.assertEqual(titles(campus='online'), {'Zoom panel'})
+        # "Brooklyn" alone isn't a campus, so the default test events are "other".
+        self.assertEqual(titles(campus='other'), {'Museum trip', 'Career workshop', 'Art tour'})
+        self.assertEqual(titles(campus='online', category='Arts'), {'Zoom panel'})
+        self.assertEqual(titles(campus='brooklyn', category='Arts'), set())
+        self.assertEqual(titles(campus='washington-square', q='mixer', date_from='2026-11-16'), {'Kimmel mixer'})
+
+    def test_each_event_says_its_campus(self, now):
+        sync_feed(feed(item('601', title='Kimmel mixer', location='Kimmel 802')))
+        data = self.client.get('/api/events/', {'campus': 'washington-square'}).json()
+        self.assertEqual(data['events'][0]['campus'], 'washington-square')
+        self.assertEqual(data['events'][0]['campus_label'], 'Washington Square')
+        event = Event.objects.get(source_id='601')
+        self.assertEqual(self.client.get(f'/api/events/{event.pk}/').json()['event']['campus_label'], 'Washington Square')
+
+    def test_an_unknown_campus_is_400(self, now):
+        response = self.client.get('/api/events/', {'campus': 'abu-dhabi'})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()['detail'], 'Choose a valid campus.')
+
+    def test_resync_updates_the_campus_when_the_location_changes(self, now):
+        sync_feed(feed(item('456', title='Art tour', category='Arts', location='GCASL 461')))
+        self.assertEqual(Event.objects.get(source_id='456').campus, WASHINGTON_SQUARE)
+        sync_feed(feed(item('456', title='Art tour', category='Arts', location='2 MTC Rm 801')))
+        self.assertEqual(Event.objects.get(source_id='456').campus, BROOKLYN)
 
     def test_date_filter_uses_eastern_day_not_utc_day(self, now):
         # End is Nov 17 UTC, but both start/end occur on Nov 16 Eastern.
@@ -303,3 +374,18 @@ class CareerBackfillTests(TestCase):
         Event.objects.update(is_career=False)
         import_module('apps.events.migrations.0003_event_is_career').mark_career_events(apps, None)
         self.assertEqual(set(Event.objects.filter(is_career=True).values_list('source_id', flat=True)), {'123', '457'})
+
+
+class CampusBackfillTests(TestCase):
+    def test_migration_places_events_imported_before_the_campus_field(self):
+        from importlib import import_module
+
+        from django.apps import apps
+
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(item('1', location='Kimmel 802'), item('2', location='2 MTC Rm 801'),
+                           item('3', location='Zoom'), item('4', location='Bryant Park')))
+        Event.objects.update(campus=OTHER)
+        import_module('apps.events.migrations.0004_event_campus').set_campuses(apps, None)
+        self.assertEqual(dict(Event.objects.values_list('source_id', 'campus')),
+                         {'1': WASHINGTON_SQUARE, '2': BROOKLYN, '3': ONLINE, '4': OTHER})

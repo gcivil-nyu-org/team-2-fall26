@@ -116,3 +116,38 @@ test('explains what the career filter includes', async () => {
   render(<MemoryRouter initialEntries={['/events?career=true']}><EventsPage /></MemoryRouter>)
   expect(await screen.findByText(/titles mention careers, resumes, internships/)).toBeInTheDocument()
 })
+
+test('filters by campus together with the other filters (#26)', async () => {
+  const user = userEvent.setup()
+  vi.mocked(api).mockResolvedValue(result)
+  renderList()
+  await screen.findByText('1 event found')
+  const campus = screen.getByLabelText('Campus')
+  expect([...campus.options].map((option) => option.textContent)).toEqual(['All campuses', 'Washington Square', 'Brooklyn (Tandon)', 'Online', 'Other or not listed'])
+  await user.selectOptions(campus, 'brooklyn')
+  await user.selectOptions(screen.getByLabelText('Category'), event.categories[0])
+  await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+  await waitFor(() => expect(vi.mocked(api).mock.calls.at(-1)[0]).toContain('campus=brooklyn'))
+  const query = new URLSearchParams(vi.mocked(api).mock.calls.at(-1)[0].split('?')[1])
+  expect(query.get('category')).toBe(event.categories[0])
+  expect(await screen.findByText(/Campus is worked out from each event’s location/)).toBeInTheDocument()
+  expect(screen.getByLabelText('Campus')).toHaveValue('brooklyn')
+})
+
+test('shows each event’s campus, but not "Other" (#26)', async () => {
+  vi.mocked(api).mockResolvedValue({ ...result, count: 2, events: [
+    { ...event, campus: 'washington-square', campus_label: 'Washington Square' },
+    { ...event, id: 2, title: 'Museum trip', location: 'The Met', campus: 'other', campus_label: 'Other or not listed' },
+  ] })
+  renderList()
+  const kimmel = (await screen.findByRole('heading', { name: 'Career workshop' })).closest('article')
+  const museum = screen.getByRole('heading', { name: 'Museum trip' }).closest('article')
+  expect(kimmel).toHaveTextContent('Washington Square')
+  expect(museum).not.toHaveTextContent('Other or not listed')
+})
+
+test('the event page shows the campus (#26)', async () => {
+  vi.mocked(api).mockResolvedValue({ event: { ...event, campus: 'brooklyn', campus_label: 'Brooklyn (Tandon)' } })
+  render(<MemoryRouter initialEntries={['/events/1']}><Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes></MemoryRouter>)
+  expect(await screen.findByText('Brooklyn (Tandon)')).toBeInTheDocument()
+})
