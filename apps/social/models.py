@@ -128,6 +128,13 @@ class DirectMessage(models.Model):
         'FoodPost', on_delete=models.SET_NULL, null=True, blank=True, related_name='shares',
     )
     shares_post = models.BooleanField(default=False)
+    # #25: an NYU event the sender invited this friend to. Like shared posts,
+    # the message stays if the event disappears, and shares_event lets the
+    # conversation say so.
+    shared_event = models.ForeignKey(
+        'events.Event', on_delete=models.SET_NULL, null=True, blank=True, related_name='invites',
+    )
+    shares_event = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     # When the recipient opened the conversation. Null means unread (#37).
     read_at = models.DateTimeField(blank=True, null=True)

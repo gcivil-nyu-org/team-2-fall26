@@ -593,6 +593,15 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .event-filters { display: grid; grid-template-columns: 2fr 1fr 1fr 2fr; gap: 1rem; padding: 1.25rem; margin-bottom: 1.25rem; align-items: end; }
 .event-career { display: flex; align-items: center; gap: .5rem; font-size: .85rem; min-height: 40px; }
 .event-career-badge { gap: .25rem; align-self: flex-start; width: fit-content; background: #eaf3fb; color: #356b94; }
+.event-invite__toggle { width: fit-content; }
+.event-invite { display: grid; gap: .7rem; padding: 1rem; border: 1px solid var(--line); border-radius: 12px; background: #fbf8fd; }
+.event-invite form { display: grid; gap: .7rem; }
+.event-invite textarea { box-sizing: border-box; width: 100%; resize: vertical; }
+.event-invite p { margin: 0; font-size: .82rem; }
+.event-invite .study-notice { display: grid; gap: .6rem; margin: 0; }
+.event-invite__empty { display: grid; gap: .6rem; }
+.event-invite__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.shared-event__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .event-feed-note { color: var(--muted); font-size: .8rem; line-height: 1.6; }
 .event-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .event-card { padding: 1.4rem; overflow-wrap: anywhere; }
