@@ -1,5 +1,7 @@
 from django.db import models
 
+from .campus import CAMPUS_CHOICES, OTHER
+
 
 class EventCategory(models.Model):
     name = models.CharField(max_length=200, unique=True)
@@ -25,6 +27,8 @@ class Event(models.Model):
     categories = models.ManyToManyField(EventCategory, blank=True)
     # #24: set on import from the title and categories (see engage.is_career_event).
     is_career = models.BooleanField(default=False, db_index=True)
+    # #26: worked out from the location on import (see campus.campus_for).
+    campus = models.CharField(max_length=20, choices=CAMPUS_CHOICES, default=OTHER, db_index=True)
     last_seen_at = models.DateTimeField()
 
     class Meta:

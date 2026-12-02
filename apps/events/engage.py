@@ -11,6 +11,7 @@ from defusedxml.common import DefusedXmlException
 from django.db import transaction
 from django.utils import timezone
 
+from .campus import campus_for
 from .models import Event, EventCategory, EventFeedState
 
 FEED_URL = 'https://engage.nyu.edu/events.rss'
@@ -148,6 +149,7 @@ def sync_feed(data=None):
             values = values.copy()
             names = values.pop('category_names')
             values['is_career'] = is_career_event(values['title'], names)
+            values['campus'] = campus_for(values['location'])
             event, _ = Event.objects.update_or_create(
                 source_id=source_id, defaults={**values, 'last_seen_at': started},
             )

@@ -15,6 +15,7 @@ from apps.accounts.models import User
 from apps.social.models import DirectMessage, FriendRequest
 from apps.social.views import _message_payload
 
+from .campus import CAMPUS_CHOICES
 from .forms import InviteFriendForm
 from .models import Event, EventCategory, EventFeedState, SavedEvent
 
@@ -29,6 +30,8 @@ def payload(event, detail=False):
         'location': event.location, 'host': event.host, 'status': event.status,
         'categories': [category.name for category in event.categories.all()],
         'is_career': event.is_career,
+        'campus': event.campus,
+        'campus_label': event.get_campus_display(),
     }
     if detail:
         result['description'] = event.description
@@ -68,6 +71,11 @@ def events_view(request):
         events = events.filter(categories__name=request.GET['category'])
     if request.GET.get('career') == 'true':
         events = events.filter(is_career=True)
+    campus = request.GET.get('campus', '')
+    if campus:
+        if campus not in dict(CAMPUS_CHOICES):
+            return JsonResponse({'detail': 'Choose a valid campus.'}, status=400)
+        events = events.filter(campus=campus)
     try:
         page_number = int(request.GET.get('page', '1'))
         if page_number < 1:
