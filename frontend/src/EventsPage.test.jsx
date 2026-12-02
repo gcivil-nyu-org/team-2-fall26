@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
@@ -115,4 +115,52 @@ test('explains what the career filter includes', async () => {
   vi.mocked(api).mockResolvedValue(result)
   render(<MemoryRouter initialEntries={['/events?career=true']}><EventsPage /></MemoryRouter>)
   expect(await screen.findByText(/titles mention careers, resumes, internships/)).toBeInTheDocument()
+})
+
+describe('friends going to an event (#27)', () => {
+  const sam = { id: 2, friendship_id: 11, first_name: 'Sam', last_name: 'Lee', email: 'sam@nyu.edu', profile_picture: null }
+  const kim = { id: 3, friendship_id: 12, first_name: 'Kim', last_name: '', email: null, profile_picture: null }
+
+  function renderDetail(detail) {
+    vi.mocked(api).mockResolvedValue({ event: detail })
+    return render(<MemoryRouter initialEntries={['/events/1']}><Routes><Route path="/events/:eventId" element={<EventDetailPage />} /></Routes></MemoryRouter>)
+  }
+
+  test('the event page lists friends going, with links to their profile and a message', async () => {
+    renderDetail({ ...event, friends_going: [kim, sam], friends_going_count: 2 })
+    const section = (await screen.findByRole('heading', { name: 'Friends going' })).closest('section')
+    expect(section).toHaveTextContent('Kim')
+    expect(screen.getByRole('link', { name: 'Sam Lee' })).toHaveAttribute('href', '/friends/11')
+    expect(screen.getByRole('link', { name: 'Message Sam Lee' })).toHaveAttribute('href', '/messages/2')
+  })
+
+  test('says when no friends are going', async () => {
+    renderDetail({ ...event, friends_going: [], friends_going_count: 0 })
+    expect(await screen.findByText('None of your friends have saved this event yet.')).toBeInTheDocument()
+  })
+
+  test('cards show how many friends are going, only when some are', async () => {
+    vi.mocked(api).mockResolvedValue({ ...result, count: 3, events: [
+      { ...event, friends_going_count: 2 },
+      { ...event, id: 2, title: 'Art tour', friends_going_count: 1 },
+      { ...event, id: 3, title: 'Quiet event', friends_going_count: 0 },
+    ] })
+    renderList()
+    const card = (title) => screen.getByRole('heading', { name: title }).closest('article')
+    await screen.findByRole('heading', { name: 'Career workshop' })
+    expect(card('Career workshop')).toHaveTextContent('2 friends going')
+    expect(card('Art tour')).toHaveTextContent('1 friend going')
+    expect(card('Quiet event')).not.toHaveTextContent('going')
+  })
+
+  test('the Friends going filter is sent with the others', async () => {
+    const user = userEvent.setup()
+    vi.mocked(api).mockResolvedValue(result)
+    renderList()
+    await screen.findByText('1 event found')
+    await user.click(screen.getByLabelText('Friends going'))
+    await user.click(screen.getByRole('button', { name: 'Apply filters' }))
+    await waitFor(() => expect(vi.mocked(api).mock.calls.at(-1)[0]).toContain('friends=true'))
+    expect(screen.getByLabelText('Friends going')).toBeChecked()
+  })
 })

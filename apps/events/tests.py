@@ -303,3 +303,100 @@ class CareerBackfillTests(TestCase):
         Event.objects.update(is_career=False)
         import_module('apps.events.migrations.0003_event_is_career').mark_career_events(apps, None)
         self.assertEqual(set(Event.objects.filter(is_career=True).values_list('source_id', flat=True)), {'123', '457'})
+
+
+@patch('apps.events.views.timezone.now', return_value=NOW)
+class FriendsGoingTests(TestCase):
+    # #27: friends who saved an event to their calendar are "going".
+    def setUp(self):
+        from apps.social.models import FriendRequest
+
+        User = get_user_model()
+        def user(name, **extra):
+            return User.objects.create_user(username=name, email=f'{name}@nyu.edu', first_name=name.title(), **extra)
+        self.me = user('jane')
+        self.sam, self.kim, self.lee, self.pat = user('sam'), user('kim'), user('lee'), user('pat')
+        self.stranger = user('alex')
+        self.sam_friendship = FriendRequest.objects.create(sender=self.me, recipient=self.sam)
+        self.sam_friendship.accept()
+        FriendRequest.objects.create(sender=self.kim, recipient=self.me).accept()
+        FriendRequest.objects.create(sender=self.me, recipient=self.lee).accept()
+        FriendRequest.objects.create(sender=self.me, recipient=self.pat)  # still pending
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(item(), item('456', title='Art tour', category='Arts')))
+        self.event = Event.objects.get(source_id='123')
+        self.art = Event.objects.get(source_id='456')
+        self.client.force_login(self.me)
+
+    def save(self, *people, event=None):
+        from .models import SavedEvent
+
+        for person in people:
+            SavedEvent.objects.create(owner=person, event=event or self.event)
+
+    def detail(self, event=None):
+        return self.client.get(f'/api/events/{(event or self.event).pk}/').json()['event']
+
+    def listed(self, **params):
+        return {event['title']: event['friends_going_count'] for event in self.client.get('/api/events/', params).json()['events']}
+
+    def test_friends_who_saved_the_event_are_going(self, now):
+        self.save(self.sam, self.kim)
+        going = self.detail()['friends_going']
+        self.assertEqual([friend['first_name'] for friend in going], ['Kim', 'Sam'])
+        self.assertEqual(self.detail()['friends_going_count'], 2)
+        sam = next(friend for friend in going if friend['first_name'] == 'Sam')
+        self.assertEqual(sam['friendship_id'], self.sam_friendship.pk)
+        self.assertEqual(sam['id'], self.sam.pk)
+
+    def test_only_accepted_active_friends_count(self, now):
+        self.lee.is_active = False
+        self.lee.save()
+        self.save(self.stranger, self.pat, self.lee, self.sam)
+        self.assertEqual([friend['first_name'] for friend in self.detail()['friends_going']], ['Sam'])
+        self.assertEqual(self.listed()['Career workshop'], 1)
+
+    def test_you_are_not_listed_as_your_own_friend(self, now):
+        self.save(self.me)
+        self.assertEqual(self.detail()['friends_going'], [])
+        self.assertTrue(self.detail()['is_saved'])
+
+    def test_a_removed_friend_no_longer_counts(self, now):
+        self.save(self.sam)
+        self.sam_friendship.delete()
+        self.assertEqual(self.detail()['friends_going'], [])
+        self.assertEqual(self.listed()['Career workshop'], 0)
+
+    def test_friends_who_turned_off_the_setting_are_left_out(self, now):
+        self.sam.show_event_attendance = False
+        self.sam.save()
+        self.save(self.sam, self.kim)
+        self.assertEqual([friend['first_name'] for friend in self.detail()['friends_going']], ['Kim'])
+        self.assertEqual(self.listed()['Career workshop'], 1)
+
+    def test_friends_privacy_settings_still_apply(self, now):
+        self.sam.show_email = False
+        self.sam.save()
+        self.save(self.sam)
+        self.assertIsNone(self.detail()['friends_going'][0]['email'])
+
+    def test_the_list_counts_friends_going_per_event(self, now):
+        self.save(self.sam, self.kim)
+        self.save(self.lee, event=self.art)
+        self.assertEqual(self.listed(), {'Career workshop': 2, 'Art tour': 1})
+
+    def test_friends_going_filter(self, now):
+        self.assertEqual(self.listed(friends='true'), {})
+        self.save(self.sam, event=self.art)
+        self.save(self.stranger)
+        self.assertEqual(self.listed(friends='true'), {'Art tour': 1})
+        self.assertEqual(self.listed(friends='true', category='Arts'), {'Art tour': 1})
+        self.assertEqual(self.listed(friends='true', category=CAREER_CATEGORY), {})
+
+    def test_your_own_save_does_not_make_an_event_a_friends_event(self, now):
+        self.save(self.me)
+        self.assertEqual(self.listed(friends='true'), {})
+
+    def test_nobody_going(self, now):
+        self.assertEqual(self.detail()['friends_going'], [])
+        self.assertEqual(self.listed(), {'Career workshop': 0, 'Art tour': 0})

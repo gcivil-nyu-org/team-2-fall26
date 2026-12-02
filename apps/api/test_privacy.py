@@ -30,10 +30,20 @@ class PrivacySettingsTests(TestCase):
         self.assertEqual(
             (user['show_email'], user['show_bio'], user['show_profile_picture']), (True, True, True),
         )
+        # #27: friends can see the events you've saved unless you turn it off.
+        self.assertTrue(user['show_event_attendance'])
+
+    def test_event_attendance_must_be_on_or_off(self):
+        self.client.force_login(self.user)
+        response = self.put({'show_event_attendance': 'no'})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('show_event_attendance', response.json()['errors'])
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.show_event_attendance)
 
     def test_hide_and_show_each_field(self):
         self.client.force_login(self.user)
-        for field in ('show_email', 'show_bio', 'show_profile_picture'):
+        for field in ('show_email', 'show_bio', 'show_profile_picture', 'show_event_attendance'):
             response = self.put({field: False})
             self.assertEqual(response.status_code, 200)
             self.assertFalse(response.json()['user'][field])

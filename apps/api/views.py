@@ -63,6 +63,7 @@ def _user_payload(user):
         'show_email': user.show_email,
         'show_bio': user.show_bio,
         'show_profile_picture': user.show_profile_picture,
+        'show_event_attendance': user.show_event_attendance,
     }
 
 
@@ -387,7 +388,7 @@ def profile_view(request):
     return JsonResponse({'user': _user_payload(user)})
 
 
-PRIVACY_FIELDS = ('show_email', 'show_bio', 'show_profile_picture')
+PRIVACY_FIELDS = ('show_email', 'show_bio', 'show_profile_picture', 'show_event_attendance')
 
 
 @require_http_methods(['PUT'])

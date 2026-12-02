@@ -2,16 +2,45 @@ from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from django.core.paginator import Paginator
-from django.db.models import Q, Exists, OuterRef
+from django.db.models import Count, Exists, IntegerField, OuterRef, Q, Subquery, Value
+from django.db.models.functions import Coalesce
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_GET, require_http_methods
 
+from apps.social.models import FriendRequest
+from apps.social.views import _display_name, _user_summary
+
 from .models import Event, EventCategory, EventFeedState, SavedEvent
 
 EASTERN = ZoneInfo('America/New_York')
+
+
+def _friendships(user):
+    # #27: the student's accepted friends (both accounts active), as
+    # {friend's user id: friendship id}. The friendship id is what the
+    # frontend links a friend's profile with.
+    return {
+        friendship.recipient_id if friendship.sender_id == user.pk else friendship.sender_id: friendship.pk
+        for friendship in FriendRequest.objects.accepted().involving(user).only('pk', 'sender_id', 'recipient_id')
+    }
+
+
+def _friends_saves(friend_ids):
+    # #27: "going" means a friend saved the event to their calendar, unless
+    # they turned off show_event_attendance in their privacy settings.
+    return SavedEvent.objects.filter(owner_id__in=friend_ids, owner__show_event_attendance=True)
+
+
+def _friends_going(event, user):
+    friendships = _friendships(user)
+    friends = sorted(
+        (saved.owner for saved in _friends_saves(friendships).filter(event=event).select_related('owner')),
+        key=lambda friend: _display_name(friend).lower(),
+    )
+    return [{**_user_summary(friend), 'friendship_id': friendships[friend.pk]} for friend in friends]
 
 
 def payload(event, detail=False):
@@ -22,6 +51,7 @@ def payload(event, detail=False):
         'location': event.location, 'host': event.host, 'status': event.status,
         'categories': [category.name for category in event.categories.all()],
         'is_career': event.is_career,
+        'friends_going_count': getattr(event, 'friends_going_count', 0),
     }
     if detail:
         result['description'] = event.description
@@ -36,6 +66,11 @@ def events_view(request):
         return JsonResponse({'detail': 'Search text cannot contain null characters.'}, status=400)
     now = timezone.now()
     events = Event.objects.filter(status='confirmed', starts_at__gt=now).annotate(is_saved=Exists(SavedEvent.objects.filter(owner=request.user, event=OuterRef('pk'))))
+    friends_saves = _friends_saves(_friendships(request.user)).filter(event=OuterRef('pk'))
+    events = events.annotate(friends_going_count=Coalesce(
+        Subquery(friends_saves.values('event').annotate(count=Count('pk')).values('count'), output_field=IntegerField()),
+        Value(0),
+    ))
     dates = {}
     for key in ('date_from', 'date_to'):
         value = request.GET.get(key, '')
@@ -61,6 +96,8 @@ def events_view(request):
         events = events.filter(categories__name=request.GET['category'])
     if request.GET.get('career') == 'true':
         events = events.filter(is_career=True)
+    if request.GET.get('friends') == 'true':
+        events = events.filter(Exists(friends_saves))
     try:
         page_number = int(request.GET.get('page', '1'))
         if page_number < 1:
@@ -87,7 +124,10 @@ def event_view(request, pk):
     if not request.user.is_authenticated:
         return JsonResponse({'detail': 'Authentication required.'}, status=401)
     event = get_object_or_404(Event.objects.annotate(is_saved=Exists(SavedEvent.objects.filter(owner=request.user, event=OuterRef('pk')))).prefetch_related('categories'), pk=pk)
-    return JsonResponse({'event': payload(event, detail=True)})
+    friends_going = _friends_going(event, request.user)
+    return JsonResponse({'event': {
+        **payload(event, detail=True), 'friends_going': friends_going, 'friends_going_count': len(friends_going),
+    }})
 
 
 @require_http_methods(['PUT', 'DELETE'])

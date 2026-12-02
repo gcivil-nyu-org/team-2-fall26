@@ -216,6 +216,22 @@ Students choose what other students can see about them from the **Privacy** sect
 - Hiding something only affects what *other* students see. The student still sees their own email, bio and photo everywhere, and the stored values are untouched, so switching a setting back on restores them.
 - Friend requests are still sent by typing an email address, so hiding your email does not stop someone who already knows it from finding you. This is about what the app *shows*, not about making an account unfindable.
 
+## Friends going to an NYU event (#27)
+
+A friend is "going" to an event when they have saved it to their calendar
+(Save to calendar is the app's RSVP; Engage's own RSVPs aren't in its public
+feed). An event's page lists the friends going, each linked to their profile
+with a Message link, and each card in the event list shows "2 friends going".
+The **Friends going** filter shows only events at least one friend saved.
+
+Only accepted friends with active accounts count, and you never appear in
+your own list. A student can leave themselves out of every friend's list
+with **Show friends the events I'm going to** under Privacy (on by default,
+like the other privacy settings); names and photos still follow each friend's
+other privacy choices. `GET /api/events/<eventId>/` includes `friends_going`,
+`GET /api/events/` includes `friends_going_count` per event and accepts
+`friends=true`.
+
 ## Notification settings (#37)
 
 Students choose what they get from the **Notifications** section of **Account settings** (click **Edit notifications**). Everything shows up inside SemesterPilot; the app sends no email or phone notifications.
