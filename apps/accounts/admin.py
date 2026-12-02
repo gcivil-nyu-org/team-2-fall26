@@ -3,15 +3,20 @@ from datetime import timedelta
 
 from django import forms
 from django.contrib import admin, messages
+from django.core.exceptions import PermissionDenied
+from django.shortcuts import redirect
+from django.urls import reverse
+from django.utils.formats import date_format
 from django.db.models import Count, Q
 from django.utils import timezone
+from django.utils.html import format_html
 
 from .administrators import (
     access_level, can_manage_administrators, grant_administrator_access, grant_block_reason,
     revoke_administrator_access, revoke_block_reason,
 )
 from .forms import validate_student_email
-from .models import User
+from .models import PlatformSettings, User
 from .password_reset import send_admin_password_reset_email
 
 logger = logging.getLogger(__name__)
@@ -273,3 +278,92 @@ class StudentAccountAdmin(admin.ModelAdmin):
                 request, f'Revoked administrator access from {done} account{"s" if done != 1 else ""}.', messages.SUCCESS,
             )
         self._report_access(request, skipped, done)
+
+
+class PlatformSettingsForm(forms.ModelForm):
+    class Meta:
+        model = PlatformSettings
+        fields = ('announcement_enabled', 'announcement_message', 'announcement_level')
+        widgets = {'announcement_message': forms.Textarea(attrs={'rows': 3, 'cols': 70})}
+
+    def clean(self):
+        cleaned = super().clean()
+        message = (cleaned.get('announcement_message') or '').strip()
+        cleaned['announcement_message'] = message
+        if cleaned.get('announcement_enabled') and not message:
+            self.add_error('announcement_message', 'Write the announcement before turning it on.')
+        return cleaned
+
+
+@admin.register(PlatformSettings)
+class PlatformSettingsAdmin(admin.ModelAdmin):
+    # #55: the platform's settings, on one page. Viewing needs
+    # `view_platformsettings` and changing needs `change_platformsettings`
+    # (the Administrators group has both); students are not staff, so the
+    # admin never opens for them. The page says who changed the settings last
+    # and when, confirms every save, and each change is in the History.
+    form = PlatformSettingsForm
+    fieldsets = (
+        ('Announcement banner', {
+            'fields': ('announcement_enabled', 'announcement_message', 'announcement_level', 'announcement_status'),
+            'description': 'A message shown at the top of every page for every signed-in student.',
+        }),
+        ('Last change', {'fields': ('last_change',)}),
+    )
+    readonly_fields = ('announcement_status', 'last_change')
+    SUMMARY = {
+        'announcement_enabled': lambda obj: 'announcement turned on' if obj.announcement_enabled else 'announcement turned off',
+        'announcement_message': lambda obj: 'announcement message updated',
+        'announcement_level': lambda obj: f'announcement style set to {obj.get_announcement_level_display()}',
+    }
+
+    # There is one settings page: nothing to add or delete.
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description='Currently')
+    def announcement_status(self, obj):
+        return 'Showing to every signed-in student' if obj.announcement_is_live else 'Not showing'
+
+    @admin.display(description='Last changed')
+    def last_change(self, obj):
+        if obj.updated_at is None:
+            return 'Not changed yet'
+        when = date_format(timezone.localtime(obj.updated_at), 'DATETIME_FORMAT')
+        return f'{obj.updated_by.email} on {when}' if obj.updated_by_id else f'on {when}'
+
+    def get_object(self, request, object_id, from_field=None):
+        # The one row is created the first time it is needed, so its page works
+        # even when it is opened directly, before anything has loaded it.
+        PlatformSettings.load()
+        return super().get_object(request, object_id, from_field)
+
+    def changelist_view(self, request, extra_context=None):
+        # The list would only ever hold one row, so open it directly.
+        if not self.has_view_or_change_permission(request):
+            raise PermissionDenied
+        return redirect(reverse('admin:accounts_platformsettings_change', args=[PlatformSettings.load().pk]))
+
+    def save_model(self, request, obj, form, change):
+        # Only stamp who and when for a real change, so saving an untouched
+        # form never claims an update.
+        request._settings_changed = list(form.changed_data)
+        if form.changed_data:
+            obj.updated_at, obj.updated_by = timezone.now(), request.user
+        super().save_model(request, obj, form, change)
+
+    def render_change_form(self, request, context, add=False, change=False, form_url='', obj=None):
+        context['show_save_and_continue'] = False
+        return super().render_change_form(request, context, add, change, form_url, obj)
+
+    def response_change(self, request, obj):
+        changed = getattr(request, '_settings_changed', [])
+        if changed:
+            parts = [self.SUMMARY[name](obj) for name in changed if name in self.SUMMARY]
+            self.message_user(request, f'Platform settings updated: {", ".join(parts)}.', messages.SUCCESS)
+        else:
+            self.message_user(request, 'No changes to save: the platform settings are as they were.', messages.INFO)
+        return redirect(request.path)
