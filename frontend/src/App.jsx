@@ -40,6 +40,7 @@ import {
 import { badgeText, useAlerts } from './alerts'
 import { api, easternHour, formatDate, toEasternInput } from './api'
 import AccountSettings from './AccountSettings'
+import AnnouncementBanner from './AnnouncementBanner'
 import AvatarImage from './AvatarImage'
 import { AvailabilityPage, CalendarPage, sessionLabel } from './StudyPages'
 import { EventsPage, EventDetailPage } from './EventsPage'
@@ -174,7 +175,10 @@ export function AppShell({ children }) {
           <Logo />
           <span className="mobile-header__balance" />
         </header>
-        <main className="page">{children}</main>
+        <main className="page">
+          <AnnouncementBanner refreshKey={location.pathname} />
+          {children}
+        </main>
       </div>
     </div>
   )

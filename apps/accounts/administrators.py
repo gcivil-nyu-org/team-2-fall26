@@ -10,16 +10,20 @@ from django.db.models import Q
 #     `python manage.py createsuperuser`; they are never changed from the admin.
 #   - Administrators (is_staff, in the "Administrators" group) can sign in to
 #     the admin, manage student accounts (#54), review reported content
-#     (#67, #56) and remove community posts and comments (#57). Nothing else:
-#     they cannot see other administrators or change who has access.
+#     (#67, #56), remove community posts and comments (#57) and manage platform
+#     settings (#55). Nothing else: they cannot see other administrators or
+#     change who has access.
 ADMIN_GROUP_NAME = 'Administrators'
 # What the group holds, as (app, model, permission) triples: managing student
-# accounts (#54), reviewing reported content (#67, #56) and removing or restoring
-# community posts and comments (#57).
+# accounts (#54), reviewing reported content (#67, #56), removing or restoring
+# community posts and comments (#57), and viewing and changing the platform
+# settings (#55).
 ADMIN_PERMISSIONS = (
     ('accounts', 'user', 'view_user'),
     ('accounts', 'user', 'change_user'),
     ('accounts', 'user', 'delete_user'),
+    ('accounts', 'platformsettings', 'view_platformsettings'),
+    ('accounts', 'platformsettings', 'change_platformsettings'),
     ('social', 'contentreport', 'view_contentreport'),
     ('social', 'contentreport', 'review_contentreport'),
     ('social', 'foodpost', 'view_foodpost'),

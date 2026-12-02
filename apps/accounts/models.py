@@ -35,3 +35,59 @@ class User(AbstractUser):
 
     def __str__(self):
         return self.email
+
+
+class PlatformSettings(models.Model):
+    """#55: settings administrators manage for the whole platform.
+
+    There is exactly one row (see `load`), edited in the admin under
+    Accounts > Platform settings. Today it holds the announcement banner shown
+    to every signed-in student. It keeps who changed it last and when, so the
+    admin can say so, and every change is also written to its History.
+    """
+
+    class AnnouncementLevel(models.TextChoices):
+        INFO = 'info', 'Information'
+        WARNING = 'warning', 'Warning'
+
+    announcement_enabled = models.BooleanField(
+        'show the announcement', default=False,
+        help_text='Show the message below at the top of the app for every signed-in student.',
+    )
+    announcement_message = models.CharField(
+        'announcement message', max_length=300, blank=True,
+        help_text='Up to 300 characters. Kept when the announcement is turned off, so it can be shown again later.',
+    )
+    announcement_level = models.CharField(
+        'announcement style', max_length=10, choices=AnnouncementLevel.choices, default=AnnouncementLevel.INFO,
+        help_text='Use Warning for outages or deadlines students must not miss.',
+    )
+    # Set only when an administrator actually changes something; empty until then.
+    updated_at = models.DateTimeField(null=True, blank=True, editable=False)
+    updated_by = models.ForeignKey(
+        'accounts.User', null=True, blank=True, editable=False, on_delete=models.SET_NULL, related_name='+',
+    )
+
+    class Meta:
+        verbose_name = 'platform settings'
+        verbose_name_plural = 'platform settings'
+
+    def __str__(self):
+        return 'Platform settings'
+
+    def save(self, *args, **kwargs):
+        # One row only: every save is a save of row 1.
+        self.pk = 1
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        # Settings are changed, never removed.
+        raise models.ProtectedError('Platform settings cannot be deleted.', {self})
+
+    @classmethod
+    def load(cls):
+        return cls.objects.get_or_create(pk=1)[0]
+
+    @property
+    def announcement_is_live(self):
+        return bool(self.announcement_enabled and self.announcement_message.strip())
