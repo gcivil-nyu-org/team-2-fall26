@@ -367,6 +367,16 @@ Pick the last 7, 30 or 90 days at the top. The page shows counts only, never wha
 - **Who can:** a category appears only for administrators who may already view that data in the admin (`view_user`, `view_foodpost`, `view_postcomment`, `view_contentreport`). The Administrators group has all four, so it sees everything. Staff with none of them get "permission denied".
 - **Students:** they cannot open it; the admin sends them to its sign-in page like every other admin URL. The page is read-only.
 
+## Managing community content (#58)
+
+Administrators view and manage what students can see under **Social > Food posts** and **Social > Post comments**, newest first. Removing content is described under "Removing inappropriate content" (#57).
+
+- **View:** each row shows the author, when it was posted, how many times students reported it, and its status: Visible, Removed, or Hidden (a deactivated account, or for a comment its post was removed). A post's row also shows how many comments it has and links to them, and a post's or comment's own page shows the full text.
+- **Search:** posts by place, description, cuisine, location or author (name or email); comments by text, post or author.
+- **Filter:** status (visible to students, hidden, removed), reported or never reported, cuisine and rating (posts), and date, plus the date browser above the list. Filters and search combine.
+- **Remove or restore:** select what you found and use the actions, or open one; the change shows for students right away.
+- **Who can:** viewing needs `view_foodpost` / `view_postcomment` and removing needs `remove_foodpost` / `remove_postcomment`. The Administrators group has all four. Students cannot open these pages, and the lists show only what the admin already could.
+
 No database migration is needed.
 
 ## Database
