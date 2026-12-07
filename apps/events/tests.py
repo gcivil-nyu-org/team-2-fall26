@@ -616,3 +616,156 @@ class FriendsGoingTests(TestCase):
     def test_nobody_going(self, now):
         self.assertEqual(self.detail()['friends_going'], [])
         self.assertEqual(self.listed(), {'Career workshop': 0, 'Art tour': 0})
+
+
+@patch('apps.events.views.timezone.now', return_value=NOW)
+class RecommendationTests(TestCase):
+    # #33: recommendations from the student's interests and saved events.
+    def setUp(self):
+        from apps.social.models import FriendRequest
+
+        User = get_user_model()
+        self.me = User.objects.create_user(username='jane', email='jane@nyu.edu')
+        self.sam = User.objects.create_user(username='sam', email='sam@nyu.edu')
+        FriendRequest.objects.create(sender=self.me, recipient=self.sam).accept()
+        self.client.force_login(self.me)
+
+        def at(day, hour=23):
+            return f'{day} Nov 2026 {hour}:00:00 GMT'
+
+        with patch('apps.events.engage.timezone.now', return_value=NOW):
+            sync_feed(feed(
+                item('1', title='Career workshop', start='Tue, ' + at(17, 20), end='Tue, ' + at(17)),
+                item('2', title='Art tour', category='Arts', start='Wed, ' + at(18), end='Wed, ' + at(18, 23)),
+                item('3', title='Gallery night', category='Arts', start='Fri, ' + at(20), end='Fri, ' + at(20, 23)),
+                item('4', title='Pickup soccer', category='Athletics', start='Wed, ' + at(18), end='Wed, ' + at(18, 23)),
+                item('5', title='Cancelled show', category='Arts', status='cancelled', start='Wed, ' + at(18), end='Wed, ' + at(18, 23)),
+                item('6', title='Old exhibit', category='Arts', start='Sun, 15 Nov 2026 12:00:00 GMT', end='Sun, 15 Nov 2026 13:00:00 GMT'),
+                item('7', title='Spring concert', category='Music', start='Sat, ' + at(21), end='Sat, ' + at(21, 23)),
+            ))
+        self.events = {event.title: event for event in Event.objects.all()}
+
+    def interests(self, *names):
+        return self.client.put('/api/events/interests/', {'categories': list(names)}, content_type='application/json')
+
+    def recommended(self):
+        return self.client.get('/api/events/recommended/').json()
+
+    def titles(self):
+        return [event['title'] for event in self.recommended()['recommendations']]
+
+    def save(self, title, owner=None):
+        from .models import SavedEvent
+
+        SavedEvent.objects.create(owner=owner or self.me, event=self.events[title])
+
+    def test_sign_in_is_required(self, now):
+        self.client.logout()
+        self.assertEqual(self.client.get('/api/events/interests/').status_code, 401)
+        self.assertEqual(self.interests('Arts').status_code, 401)
+        self.assertEqual(self.client.get('/api/events/recommended/').status_code, 401)
+        self.assertEqual(self.client.post('/api/events/recommended/').status_code, 405)
+
+    def test_interests_start_empty_and_list_upcoming_categories(self, now):
+        body = self.client.get('/api/events/interests/').json()
+        self.assertEqual(body['interests'], [])
+        self.assertEqual(body['available'], ['Arts', 'Athletics', 'Music', CAREER_CATEGORY])
+
+    def test_saving_interests_replaces_the_list(self, now):
+        self.assertEqual(self.interests('Arts', 'Music').json()['interests'], ['Arts', 'Music'])
+        self.assertEqual(self.interests('Music', 'Athletics', 'Music').json()['interests'], ['Athletics', 'Music'])
+        self.assertEqual(self.client.get('/api/events/interests/').json()['interests'], ['Athletics', 'Music'])
+        self.assertEqual(self.interests().json()['interests'], [])
+
+    def test_interests_are_private_to_each_student(self, now):
+        self.interests('Arts')
+        self.client.force_login(self.sam)
+        self.assertEqual(self.client.get('/api/events/interests/').json()['interests'], [])
+
+    def test_bad_interests_are_400_and_change_nothing(self, now):
+        from .models import EventCategory
+
+        self.interests('Arts')
+        for body in ({'categories': ['Arts', 'Not a category']}, {'categories': 'Arts'}, {'categories': [1]},
+                     {'categories': ['Ar\x00ts']}, {}, ['Arts']):
+            with self.subTest(body=body):
+                response = self.client.put('/api/events/interests/', body, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors']['categories'], ['Choose interests from the list.'])
+        self.assertEqual(self.client.put('/api/events/interests/', '{', content_type='application/json').status_code, 400)
+        names = [f'Club {number}' for number in range(21)]
+        EventCategory.objects.bulk_create(EventCategory(name=name) for name in names)
+        response = self.interests(*names)
+        self.assertEqual(response.json()['errors']['categories'], ['Choose up to 20 interests.'])
+        self.assertEqual(self.interests(*names[:20]).status_code, 200)
+
+    def test_a_picked_category_with_no_upcoming_events_stays_available(self, now):
+        from .models import EventCategory
+
+        EventCategory.objects.create(name='Film')
+        self.interests('Film')
+        self.assertIn('Film', self.client.get('/api/events/interests/').json()['available'])
+
+    def test_no_interests_or_saves_asks_for_interests(self, now):
+        self.assertEqual(self.recommended(), {'recommendations': [], 'interests': [], 'needs_interests': True})
+
+    def test_events_in_your_interests_are_recommended_with_a_reason(self, now):
+        self.interests('Arts')
+        body = self.recommended()
+        self.assertEqual([event['title'] for event in body['recommendations']], ['Art tour', 'Gallery night'])
+        self.assertEqual(body['recommendations'][0]['reason'], 'Because you’re interested in Arts')
+        self.assertEqual(body['recommendations'][0]['matched_interests'], ['Arts'])
+        self.assertEqual(body['interests'], ['Arts'])
+        self.assertFalse(body['needs_interests'])
+
+    def test_cancelled_past_and_saved_events_are_not_recommended(self, now):
+        self.interests('Arts')
+        self.save('Art tour')
+        self.assertEqual(self.titles(), ['Gallery night'])
+
+    def test_events_matching_more_interests_rank_first(self, now):
+        from .models import EventCategory
+
+        self.events['Spring concert'].categories.add(EventCategory.objects.get(name='Arts'))
+        self.interests('Arts', 'Music')
+        recommendations = self.recommended()['recommendations']
+        self.assertEqual([event['title'] for event in recommendations], ['Spring concert', 'Art tour', 'Gallery night'])
+        self.assertEqual(recommendations[0]['reason'], 'Because you’re interested in Arts and Music')
+
+    def test_categories_of_saved_events_count_as_interests_too(self, now):
+        self.save('Art tour')
+        body = self.recommended()
+        self.assertEqual([event['title'] for event in body['recommendations']], ['Gallery night'])
+        self.assertEqual(body['recommendations'][0]['reason'], 'Similar to events you’ve saved')
+        self.assertFalse(body['needs_interests'])
+        # Picked interests rank above events that are only similar to saved ones.
+        self.interests('Music')
+        self.assertEqual(self.titles(), ['Spring concert', 'Gallery night'])
+
+    def test_friends_going_breaks_ties_then_soonest_first(self, now):
+        self.interests('Arts', 'Athletics')
+        self.assertEqual(self.titles(), ['Art tour', 'Pickup soccer', 'Gallery night'])
+        self.save('Gallery night', owner=self.sam)
+        recommendations = self.recommended()['recommendations']
+        self.assertEqual([event['title'] for event in recommendations], ['Gallery night', 'Art tour', 'Pickup soccer'])
+        self.assertEqual(recommendations[0]['friends_going_count'], 1)
+
+    def test_at_most_six_are_recommended(self, now):
+        from .models import EventCategory
+
+        arts = EventCategory.objects.get(name='Arts')
+        for event in Event.objects.filter(status='confirmed', starts_at__gt=NOW):
+            event.categories.add(arts)
+        for number in range(10):
+            Event.objects.create(source_id=f'extra{number}', source_url='https://engage.nyu.edu/event/x', title=f'Extra {number}',
+                                 starts_at=datetime(2026, 11, 25, tzinfo=dt_timezone.utc), ends_at=datetime(2026, 11, 26, tzinfo=dt_timezone.utc),
+                                 status='confirmed', last_seen_at=NOW).categories.add(arts)
+        self.interests('Arts')
+        self.assertEqual(len(self.titles()), 6)
+
+    def test_nothing_matches_gives_an_empty_list_without_asking_again(self, now):
+        from .models import EventCategory
+
+        EventCategory.objects.create(name='Film')
+        self.interests('Film')
+        self.assertEqual(self.recommended(), {'recommendations': [], 'interests': ['Film'], 'needs_interests': False})

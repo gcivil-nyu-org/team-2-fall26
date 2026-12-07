@@ -82,6 +82,7 @@ test('refreshes future events when returning to the page', async () => {
 test('saves an upcoming event and confirms it before offering removal', async () => {
   const user = userEvent.setup()
   vi.mocked(api).mockResolvedValueOnce({ ...result, events: [{ ...event, starts_at: '2099-11-16T23:00:00Z', is_saved: false }] })
+    .mockResolvedValueOnce({ recommendations: [], interests: [], needs_interests: true }) // #33 recommendations
     .mockResolvedValueOnce({ saved: true }).mockResolvedValueOnce({ saved: false })
   renderList()
   await user.click(await screen.findByRole('button', { name: 'Save to calendar' }))
@@ -263,6 +264,14 @@ describe('friends going to an event (#27)', () => {
 
 
 describe('event browsing regressions (#192, #194)', () => {
+  // Recommendation requests are independent of list refreshes.
+  function mockList(handler) {
+    vi.mocked(api).mockImplementation((path) => path === '/events/recommended/'
+      ? Promise.resolve({ recommendations: [], interests: [], needs_interests: true })
+      : handler(path))
+  }
+  const listCalls = () => vi.mocked(api).mock.calls.filter(([path]) => path.startsWith('/events/?'))
+
   test.each(['focus', 'timer'])('keeps cards mounted during a pending %s refresh and after failure', async (trigger) => {
     let refreshCallback
     const setInterval = window.setInterval.bind(window)
@@ -271,7 +280,8 @@ describe('event browsing regressions (#192, #194)', () => {
       return setInterval(callback, delay, ...args)
     })
     let rejectRefresh
-    vi.mocked(api).mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise((_, reject) => { rejectRefresh = reject }))
+    let requests = 0
+    mockList(() => ++requests === 1 ? Promise.resolve(result) : new Promise((_, reject) => { rejectRefresh = reject }))
     try {
       renderList()
       const card = (await screen.findByRole('heading', { name: 'Career workshop' })).closest('article')
@@ -279,7 +289,7 @@ describe('event browsing regressions (#192, #194)', () => {
         if (trigger === 'timer') refreshCallback()
         else window.dispatchEvent(new Event('focus'))
       })
-      await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+      await waitFor(() => expect(listCalls()).toHaveLength(2))
       expect(screen.queryByText('Loading events…')).not.toBeInTheDocument()
       expect(screen.getByRole('heading', { name: 'Career workshop' }).closest('article')).toBe(card)
       await act(async () => rejectRefresh(new Error('Offline')))
@@ -290,13 +300,19 @@ describe('event browsing regressions (#192, #194)', () => {
 
   test('shows loading for changed filters and ignores an obsolete refresh response', async () => {
     let finishRefresh, finishFiltered
-    vi.mocked(api).mockResolvedValueOnce(result)
-      .mockImplementationOnce(() => new Promise(resolve => { finishRefresh = resolve }))
-      .mockImplementationOnce(() => new Promise(resolve => { finishFiltered = resolve }))
+    let requests = 0
+    mockList(() => {
+      requests += 1
+      if (requests === 1) return Promise.resolve(result)
+      return new Promise(resolve => {
+        if (requests === 2) finishRefresh = resolve
+        else finishFiltered = resolve
+      })
+    })
     renderList()
     await screen.findByText('1 event found')
     act(() => window.dispatchEvent(new Event('focus')))
-    await waitFor(() => expect(api).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(listCalls()).toHaveLength(2))
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Search events'), 'art')
     await user.click(screen.getByRole('button', { name: 'Apply filters' }))
@@ -309,7 +325,7 @@ describe('event browsing regressions (#192, #194)', () => {
   })
 
   test.each(['/events', '/events?q=applied&career=true'])('clears all draft fields before Apply on %s', async (route) => {
-    vi.mocked(api).mockResolvedValue(result)
+    mockList(() => Promise.resolve(result))
     const user = userEvent.setup()
     render(<MemoryRouter initialEntries={[route]}><EventsPage /></MemoryRouter>)
     await screen.findByText('1 event found')
@@ -328,6 +344,81 @@ describe('event browsing regressions (#192, #194)', () => {
     expect(screen.getByLabelText('Career development')).not.toBeChecked()
     expect(screen.getByLabelText('Friends going')).not.toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Apply filters' }))
-    expect(api).toHaveBeenLastCalledWith('/events/?')
+    expect(listCalls().at(-1)[0]).toBe('/events/?')
+  })
+})
+describe('recommended events (#33)', () => {
+  const art = { ...event, id: 2, title: 'Art tour', categories: ['Arts'], friends_going_count: 1, reason: 'Because you’re interested in Arts', matched_interests: ['Arts'] }
+
+  function renderWith({ recommended, interests = { interests: ['Arts'], available: ['Arts', 'Music'] }, save }) {
+    vi.mocked(api).mockImplementation(async (path, options) => {
+      if (path === '/events/recommended/') return typeof recommended === 'function' ? recommended() : recommended
+      if (path === '/events/interests/') return options?.method === 'PUT' ? save(options.body) : interests
+      return result
+    })
+    renderList()
+  }
+  const section = async () => (await screen.findByRole('heading', { name: 'Recommended for you' })).closest('section')
+
+  test('shows recommended events with why each was picked', async () => {
+    renderWith({ recommended: { recommendations: [art], interests: ['Arts'], needs_interests: false } })
+    const box = await section()
+    expect(box).toHaveTextContent('Your interests: Arts')
+    expect(box).toHaveTextContent('Because you’re interested in Arts')
+    expect(box).toHaveTextContent('1 friend going')
+    expect(screen.getByRole('link', { name: 'Art tour' })).toHaveAttribute('href', '/events/2')
+    expect(screen.getByRole('button', { name: 'Edit interests' })).toBeInTheDocument()
+  })
+
+  test('asks you to choose interests when it has nothing to go on', async () => {
+    renderWith({ recommended: { recommendations: [], interests: [], needs_interests: true } })
+    expect(await section()).toHaveTextContent('Pick a few interests to get event recommendations.')
+    expect(screen.getByRole('button', { name: 'Choose interests' })).toBeInTheDocument()
+  })
+
+  test('says when nothing matches your interests', async () => {
+    renderWith({ recommended: { recommendations: [], interests: ['Music'], needs_interests: false } })
+    expect(await section()).toHaveTextContent('No upcoming events match your interests right now.')
+  })
+
+  test('choosing interests saves them and refreshes the recommendations', async () => {
+    const user = userEvent.setup()
+    let picked = []
+    const save = vi.fn((body) => { picked = body.categories; return { interests: picked, available: ['Arts', 'Music'] } })
+    renderWith({
+      interests: { interests: [], available: ['Arts', 'Music'] },
+      recommended: () => picked.length
+        ? { recommendations: [art], interests: picked, needs_interests: false }
+        : { recommendations: [], interests: [], needs_interests: true },
+      save,
+    })
+    await user.click(await screen.findByRole('button', { name: 'Choose interests' }))
+    await user.click(await screen.findByLabelText('Arts'))
+    await user.click(screen.getByRole('button', { name: 'Save interests' }))
+    expect(save).toHaveBeenCalledWith({ categories: ['Arts'] })
+    expect(await screen.findByRole('link', { name: 'Art tour' })).toBeInTheDocument()
+    expect(await section()).toHaveTextContent('Your interests: Arts')
+  })
+
+  test('shows the error when saving fails, and Cancel keeps the old interests', async () => {
+    const user = userEvent.setup()
+    const save = () => { throw Object.assign(new Error('Bad request'), { errors: { categories: ['Choose interests from the list.'] } }) }
+    renderWith({ recommended: { recommendations: [art], interests: ['Arts'], needs_interests: false }, save })
+    await user.click(await screen.findByRole('button', { name: 'Edit interests' }))
+    expect(await screen.findByLabelText('Arts')).toBeChecked()
+    await user.click(screen.getByLabelText('Music'))
+    await user.click(screen.getByRole('button', { name: 'Save interests' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Choose interests from the list.')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(await section()).toHaveTextContent('Your interests: Arts')
+  })
+
+  test('a failed load can be retried', async () => {
+    const user = userEvent.setup()
+    let calls = 0
+    renderWith({ recommended: () => { calls += 1; if (calls === 1) throw new Error('Offline'); return { recommendations: [art], interests: ['Arts'], needs_interests: false } } })
+    expect(await screen.findByRole('alert')).toHaveTextContent('Offline')
+    await user.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByRole('link', { name: 'Art tour' })).toBeInTheDocument()
   })
 })

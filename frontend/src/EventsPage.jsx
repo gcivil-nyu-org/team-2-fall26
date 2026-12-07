@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, NavLink, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowLeft, Briefcase, ExternalLink, MapPin, MessageCircle, Send, UserPlus, Users } from 'lucide-react'
+import { ArrowLeft, Briefcase, ExternalLink, MapPin, MessageCircle, Send, Sparkles, UserPlus, Users } from 'lucide-react'
 import { api, formatDate } from './api'
 import AvatarImage from './AvatarImage'
 import { displayName, initial } from './friends'
@@ -136,6 +136,104 @@ function LoadError({ error, retry }) {
   return <div className="study-notice study-notice--error" role="alert"><p>{error}</p><button className="button button--secondary" onClick={retry}>Try again</button></div>
 }
 
+// #33: pick the Engage categories you're interested in. Matches
+// MAX_INTERESTS in apps/events/views.py.
+const MAX_INTERESTS = 20
+
+function InterestsEditor({ onSaved, onClose }) {
+  const [options, setOptions] = useState(null)
+  const [chosen, setChosen] = useState([])
+  const [loadError, setLoadError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+    setOptions(null)
+    setLoadError('')
+    api('/events/interests/').then((result) => { if (active) { setOptions(result.available); setChosen(result.interests) } })
+      .catch((err) => { if (active) setLoadError(err.message) })
+    return () => { active = false }
+  }, [attempt])
+
+  function toggle(name) {
+    setError('')
+    setChosen((current) => current.includes(name) ? current.filter((value) => value !== name) : [...current, name])
+  }
+
+  async function save(submitEvent) {
+    submitEvent.preventDefault()
+    setSaving(true)
+    setError('')
+    try {
+      await api('/events/interests/', { method: 'PUT', body: { categories: chosen } })
+      onSaved()
+    } catch (err) {
+      setError(err.errors?.categories?.[0] || err.message)
+      setSaving(false)
+    }
+  }
+
+  if (loadError) return <LoadError error={loadError} retry={() => setAttempt((value) => value + 1)} />
+  if (options === null) return <p role="status">Loading interests…</p>
+  return <form className="event-interests" onSubmit={save}>
+    <fieldset disabled={saving}>
+      <legend>Your interests</legend>
+      {options.length ? <div className="event-interests__options">
+        {options.map((name) => <label className="event-career" key={name}>
+          <input type="checkbox" checked={chosen.includes(name)} disabled={!chosen.includes(name) && chosen.length >= MAX_INTERESTS} onChange={() => toggle(name)} /> {name}
+        </label>)}
+      </div> : <p>No event categories yet. Check back once events have been imported.</p>}
+    </fieldset>
+    <p className="event-feed-note">Choose up to {MAX_INTERESTS}. Categories come from NYU Engage. We recommend upcoming events in these categories, and events like ones you’ve saved.</p>
+    {error && <p className="field__error" role="alert">{error}</p>}
+    <div className="event-invite__actions">
+      <button className="button button--primary button--small" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save interests'}</button>
+      <button className="button button--secondary button--small" type="button" onClick={onClose} disabled={saving}>Cancel</button>
+    </div>
+  </form>
+}
+
+// #33: upcoming events picked for you from your interests and the events
+// you've saved, each with the reason it was picked.
+function Recommendations() {
+  const [data, setData] = useState(null)
+  const [error, setError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [editing, setEditing] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    setError('')
+    api('/events/recommended/').then((result) => { if (active) setData(result) })
+      .catch((err) => { if (active) setError(err.message) })
+    return () => { active = false }
+  }, [attempt])
+
+  if (!error && !Array.isArray(data?.recommendations)) return null
+  const interests = data?.interests || []
+  return <section className="panel event-recommendations" aria-labelledby="event-recommendations-heading">
+    <div className="event-recommendations__header">
+      <h2 id="event-recommendations-heading"><Sparkles size={18} aria-hidden="true" /> Recommended for you</h2>
+      {!editing && data && <button className="button button--secondary button--small" type="button" onClick={() => setEditing(true)}>{interests.length ? 'Edit interests' : 'Choose interests'}</button>}
+    </div>
+    {editing ? <InterestsEditor onSaved={() => { setEditing(false); setAttempt((value) => value + 1) }} onClose={() => setEditing(false)} />
+      : error ? <LoadError error={error} retry={() => setAttempt((value) => value + 1)} />
+        : <>
+          {interests.length > 0 && <p className="event-feed-note">Your interests: {interests.join(' · ')}</p>}
+          {data.recommendations.length ? <ul className="event-recommendations__list">
+            {data.recommendations.map((event) => <li key={event.id}>
+              <p className="kicker">{formatDate(event.starts_at, true)}</p>
+              <h3><NavLink to={`/events/${event.id}`}>{event.title}</NavLink></h3>
+              <p className="event-recommendations__reason">{event.reason}</p>
+              {event.friends_going_count > 0 && <p className="event-friends-count"><Users size={14} aria-hidden="true" /> {friendsGoingText(event.friends_going_count)}</p>}
+            </li>)}
+          </ul> : <p>{data.needs_interests ? 'Pick a few interests to get event recommendations.' : 'No upcoming events match your interests right now. Try adding a few more.'}</p>}
+        </>}
+  </section>
+}
+
 export function EventsPage() {
   const [params, setParams] = useSearchParams()
   const [data, setData] = useState(null)
@@ -144,6 +242,8 @@ export function EventsPage() {
   const [attempt, setAttempt] = useState(0)
   const [filterReset, setFilterReset] = useState(0)
   const loadedQuery = useRef(null)
+  // #33: recommendations load once the event list first loads.
+  const [ready, setReady] = useState(false)
   const query = params.toString()
   useEffect(() => {
     const refresh = () => setAttempt((value) => value + 1)
@@ -161,7 +261,7 @@ export function EventsPage() {
     setLoading(loadedQuery.current !== query)
     setError('')
     api(`/events/?${query}`).then((result) => {
-      if (active) { loadedQuery.current = query; setData(result) }
+      if (active) { loadedQuery.current = query; setData(result); setReady(true) }
     })
       .catch((err) => { if (active) setError(err.message) })
       .finally(() => { if (active) setLoading(false) })
@@ -181,6 +281,7 @@ export function EventsPage() {
 
   return <>
     <header className="page-header"><div><p className="kicker">Around NYU</p><h1>Discover events</h1><p className="page-header__subtitle">Find something worth making time for.</p></div></header>
+    {ready && <Recommendations />}
     <form className="event-filters panel" onSubmit={filter} key={`${query}-${filterReset}`} aria-label="Filter events">
       <label className="field"><span className="field__label">Search events</span><input name="q" defaultValue={params.get('q') || ''} maxLength={200} placeholder="Title, description, host, or location" /></label>
       <label className="field"><span className="field__label">From date</span><input name="date_from" type="date" defaultValue={params.get('date_from') || ''} /></label>

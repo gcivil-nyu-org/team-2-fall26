@@ -612,6 +612,18 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .event-invite__actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 .shared-event__actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .event-feed-note { color: var(--muted); font-size: .8rem; line-height: 1.6; }
+.event-recommendations { display: grid; gap: .75rem; padding: 1.25rem; margin-bottom: 1rem; }
+.event-recommendations__header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.event-recommendations h2 { display: flex; align-items: center; gap: .4rem; margin: 0; font-size: 1.1rem; }
+.event-recommendations p { margin: 0; }
+.event-recommendations__list { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.event-recommendations__list li { display: grid; gap: .3rem; align-content: start; padding: .9rem; border: 1px solid var(--line); border-radius: 12px; overflow-wrap: anywhere; }
+.event-recommendations h3 { margin: 0; font-size: 1rem; }
+.event-recommendations__reason { color: var(--violet); font-size: .85rem; font-weight: 600; }
+.event-interests { display: grid; gap: .6rem; }
+.event-interests fieldset { margin: 0; padding: 0; border: 0; }
+.event-interests legend { margin-bottom: .4rem; font-weight: 700; }
+.event-interests__options { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 0 .75rem; }
 .event-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
 .event-card { padding: 1.4rem; overflow-wrap: anywhere; }
 .event-card h2 { font-size: 1.05rem; line-height: 1.5; }
@@ -623,7 +635,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .event-detail { padding: 2rem; overflow-wrap: anywhere; }
 .event-description { white-space: pre-wrap; line-height: 1.7; margin: 1.5rem 0; }
 @media (max-width: 900px) { .event-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 600px) { .event-filters, .event-grid { grid-template-columns: 1fr; } .event-detail { padding: 1.25rem; } }
+@media (max-width: 900px) { .event-recommendations__list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 600px) { .event-filters, .event-grid, .event-recommendations__list { grid-template-columns: 1fr; } .event-detail { padding: 1.25rem; } }
 
 /* #48: independent search/filter controls above the community feed. */
 .food-feed-filters__fields { display: grid; grid-template-columns: minmax(0, 2fr) repeat(2, minmax(0, 1fr)); gap: 1rem; padding: 1.25rem 1.4rem; }

@@ -18,7 +18,7 @@ from apps.social.views import _display_name, _message_payload, _user_summary
 
 from .campus import CAMPUS_CHOICES
 from .forms import InviteFriendForm
-from .models import Event, EventCategory, EventFeedState, SavedEvent
+from .models import Event, EventCategory, EventFeedState, EventInterest, SavedEvent
 
 EASTERN = ZoneInfo('America/New_York')
 
@@ -65,6 +65,18 @@ def payload(event, detail=False):
     return result
 
 
+def _upcoming_events(user, now):
+    # Upcoming confirmed events, each marked with whether the student saved it
+    # and how many friends are going (#27).
+    events = Event.objects.filter(status='confirmed', starts_at__gt=now).annotate(is_saved=Exists(SavedEvent.objects.filter(owner=user, event=OuterRef('pk'))))
+    friends_saves = _friends_saves(_friendships(user)).filter(event=OuterRef('pk'))
+    events = events.annotate(friends_going_count=Coalesce(
+        Subquery(friends_saves.values('event').annotate(count=Count('pk')).values('count'), output_field=IntegerField()),
+        Value(0),
+    ))
+    return events, friends_saves
+
+
 @require_GET
 def events_view(request):
     if not request.user.is_authenticated:
@@ -72,12 +84,7 @@ def events_view(request):
     if any('\x00' in request.GET.get(key, '') for key in ('q', 'category')):
         return JsonResponse({'detail': 'Search text cannot contain null characters.'}, status=400)
     now = timezone.now()
-    events = Event.objects.filter(status='confirmed', starts_at__gt=now).annotate(is_saved=Exists(SavedEvent.objects.filter(owner=request.user, event=OuterRef('pk'))))
-    friends_saves = _friends_saves(_friendships(request.user)).filter(event=OuterRef('pk'))
-    events = events.annotate(friends_going_count=Coalesce(
-        Subquery(friends_saves.values('event').annotate(count=Count('pk')).values('count'), output_field=IntegerField()),
-        Value(0),
-    ))
+    events, friends_saves = _upcoming_events(request.user, now)
     dates = {}
     for key in ('date_from', 'date_to'):
         value = request.GET.get(key, '')
@@ -197,3 +204,79 @@ def invite_event_view(request, pk):
         )
         SavedEvent.objects.get_or_create(owner=request.user, event=event)
     return JsonResponse({'message': _message_payload(message, request.user), 'saved': True}, status=201)
+
+
+# #33: event recommendations based on the student's interests.
+MAX_INTERESTS = 20
+RECOMMENDATION_COUNT = 6
+
+
+def _interest_names(user):
+    return list(EventCategory.objects.filter(interested__owner=user).order_by('name').values_list('name', flat=True))
+
+
+def _join_names(names):
+    names = list(names)
+    return names[0] if len(names) == 1 else f'{", ".join(names[:-1])} and {names[-1]}'
+
+
+@require_http_methods(['GET', 'PUT'])
+def interests_view(request):
+    # The categories a student picked as interests, and the ones they can
+    # pick from: categories on upcoming events, plus any already picked.
+    if not request.user.is_authenticated:
+        return JsonResponse({'detail': 'Authentication required.'}, status=401)
+    if request.method == 'PUT':
+        try:
+            body = json.loads(request.body or b'{}')
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return JsonResponse({'detail': 'Invalid JSON.'}, status=400)
+        names = body.get('categories') if isinstance(body, dict) else None
+        if not isinstance(names, list) or not all(isinstance(name, str) and '\x00' not in name for name in names):
+            return JsonResponse({'errors': {'categories': ['Choose interests from the list.']}}, status=400)
+        names = set(names)
+        if len(names) > MAX_INTERESTS:
+            return JsonResponse({'errors': {'categories': [f'Choose up to {MAX_INTERESTS} interests.']}}, status=400)
+        categories = list(EventCategory.objects.filter(name__in=names))
+        if len(categories) != len(names):
+            return JsonResponse({'errors': {'categories': ['Choose interests from the list.']}}, status=400)
+        with transaction.atomic():
+            EventInterest.objects.filter(owner=request.user).exclude(category__in=categories).delete()
+            for category in categories:
+                EventInterest.objects.get_or_create(owner=request.user, category=category)
+    interests = _interest_names(request.user)
+    available = set(EventCategory.objects.filter(event__status='confirmed', event__starts_at__gt=timezone.now())
+                    .values_list('name', flat=True))
+    return JsonResponse({'interests': interests, 'available': sorted(available | set(interests))})
+
+
+@require_GET
+def recommended_events_view(request):
+    # Upcoming events the student hasn't saved yet, ranked by how many of
+    # their categories the student picked as interests, then by categories of
+    # events they've saved before, then by friends going, then soonest first.
+    if not request.user.is_authenticated:
+        return JsonResponse({'detail': 'Authentication required.'}, status=401)
+    interests = set(EventInterest.objects.filter(owner=request.user).values_list('category_id', flat=True))
+    saved = set(EventCategory.objects.filter(event__saves__owner=request.user).values_list('pk', flat=True))
+    has_saves = SavedEvent.objects.filter(owner=request.user).exists()
+    recommendations = []
+    if interests or saved:
+        events, _ = _upcoming_events(request.user, timezone.now())
+        candidates = (events.filter(is_saved=False, categories__in=interests | saved)
+                      .distinct().prefetch_related('categories'))
+        ranked = []
+        for event in candidates:
+            categories = list(event.categories.all())
+            matched = sorted(category.name for category in categories if category.pk in interests)
+            similar = sum(1 for category in categories if category.pk in saved and category.pk not in interests)
+            ranked.append(((-len(matched), -similar, -event.friends_going_count, event.starts_at, event.pk), event, matched))
+        ranked.sort(key=lambda entry: entry[0])
+        for _, event, matched in ranked[:RECOMMENDATION_COUNT]:
+            reason = f'Because you’re interested in {_join_names(matched)}' if matched else 'Similar to events you’ve saved'
+            recommendations.append({**payload(event), 'reason': reason, 'matched_interests': matched})
+    return JsonResponse({
+        'recommendations': recommendations,
+        'interests': _interest_names(request.user),
+        'needs_interests': not interests and not has_saves,
+    })
