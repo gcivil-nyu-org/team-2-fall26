@@ -81,6 +81,28 @@ END:VCALENDAR
         self.assertEqual(self.upload(b'invalid', **choices).status_code, 400)
         self.assertEqual(ClassMeeting.objects.count(), 2)
 
+    def test_class_times_outside_1900_to_2100_are_rejected(self):
+        # #140: Dec 31, 9999 late evening in New York is year 10000 in UTC.
+        one_off = self.export.replace(b'RRULE:FREQ=WEEKLY;UNTIL=20261111T203000;BYDAY=WE\n', b'') \
+            .replace(b'EXDATE;TZID=America/New_York:20261111T180000\n', b'')
+        cases = {
+            'year 10000 in UTC': one_off.replace(b'20261028T180000', b'99991230T233000').replace(b'20261028T203000', b'99991231T230000'),
+            'after 2100': one_off.replace(b'20261028T', b'21010105T'),
+            'before 1900': one_off.replace(b'20261028T', b'18991227T'),
+            'repeats past 2100': self.export.replace(b'20261028T', b'21001229T').replace(b'UNTIL=20261111T', b'UNTIL=21010112T')
+                                                .replace(b'20261111T180000', b'21010112T180000'),
+        }
+        for name, content in cases.items():
+            with self.subTest(name):
+                response = self.upload(content, **{'confirm': 'yes', 'course:class-1': 'new'})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn('unsupported dates', response.json()['detail'])
+        self.assertFalse(ClassMeeting.objects.exists())
+        self.assertEqual(self.client.get(reverse('study:calendar')).status_code, 200)
+        edge = one_off.replace(b'20261028T180000', b'21001231T220000').replace(b'20261028T203000', b'21001231T233000')
+        self.assertEqual(self.upload(edge, **{'confirm': 'yes', 'course:class-1': 'new'}).status_code, 200)
+        self.assertEqual(ClassMeeting.objects.count(), 1)
+
 
 class AvailabilityTests(StudyTestCase):
     def setUp(self):

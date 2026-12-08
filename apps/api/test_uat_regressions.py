@@ -47,6 +47,22 @@ class UATRegressions(StudyTestCase):
                     self.assertIn('1900 and 2100', str(form.errors[field]))
             self.assertTrue(form_type({'title': 'Report', field: '2100-12-31T23:59'}).is_valid())
 
+    def test_far_future_deadline_is_rejected_and_pages_keep_working(self):
+        # #140: the reported steps, through the API. 11:30 PM Eastern on
+        # Dec 31, 9999 is year 10000 in UTC, which Python can't read back.
+        for path, field in [(f'/api/courses/{self.course.pk}/assignments/', 'due_date'),
+                            (f'/api/courses/{self.course.pk}/exams/', 'starts_at')]:
+            with self.subTest(path=path):
+                response = self.post(path, {'title': 'Capstone report', field: '9999-12-31T23:30'})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['errors'][field], ['Choose a date between 1900 and 2100.'])
+        self.assertEqual(self.course.assignments.count(), 1)
+        self.assertFalse(Exam.objects.exists())
+        for path in ['/api/dashboard/', f'/api/courses/{self.course.pk}/', '/api/assignments/',
+                     f'/api/assignments/{self.assignment.pk}/']:
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path).status_code, 200)
+
     def test_dst_errors_are_readable_and_preserved_instants_still_edit(self):
         for value in ['2027-11-07T01:30', '2027-03-14T02:30']:
             form = AssignmentForm({'title': 'Report', 'due_date': value})
