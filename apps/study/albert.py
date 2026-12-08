@@ -44,7 +44,11 @@ def parse_calendar(upload):
             uid = fields['UID'][0]
             title = _text(fields['SUMMARY'][0])
             start, end = (_date(fields[key][0]) for key in ('DTSTART', 'DTEND'))
+            # #140: keep class times in the same 1900-2100 range as coursework
+            # dates. Late on Dec 31, 9999 in New York is year 10000 in UTC,
+            # which the database stores but Python can't read back.
             if (not title or not uid or len(title) > 200 or len(uid) > 255 or uid in events
+                    or start.year < 1900 or end.year > 2100
                     or not start < end <= start + timedelta(days=1)
                     or {'RECURRENCE-ID', 'RDATE', 'EXRULE'} & fields.keys()):
                 raise ValueError
@@ -54,7 +58,7 @@ def parse_calendar(upload):
                 until = _date(rule['UNTIL'])
                 days = rule['BYDAY'].split(',')
                 if (set(rule) != {'FREQ', 'UNTIL', 'BYDAY'} or rule['FREQ'] != 'WEEKLY'
-                        or not start <= until <= start + timedelta(days=240)
+                        or not start <= until <= start + timedelta(days=240) or until.year > 2100
                         or any(day not in WEEKDAYS for day in days)):
                     raise ValueError
                 candidates = (start + timedelta(days=i) for i in range(241)
