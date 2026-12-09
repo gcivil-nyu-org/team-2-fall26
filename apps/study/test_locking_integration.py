@@ -15,6 +15,9 @@ from .tests import StudyTestCase
 class LockingIntegrationTests(StudyTestCase):
     def setUp(self):
         super().setUp()
+        clock = patch('apps.study.services.timezone.now', return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.assignment.mark_complete()
         for weekday in (0, 1, 2):
             AvailabilityBlock.objects.create(owner=self.user, weekday=weekday, start_time=time(9), end_time=time(13))

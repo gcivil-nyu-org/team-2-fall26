@@ -3,6 +3,7 @@ from decimal import Decimal
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.db import transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -93,9 +94,15 @@ class Assignment(models.Model):
         )
 
     def mark_complete(self):
-        self.status = self.Status.COMPLETE
-        self.completed_at = timezone.now()
-        self.save(update_fields=['status', 'completed_at'])
+        from apps.study.services import lock_study_account
+        with transaction.atomic():
+            lock_study_account(self.course.owner)
+            self.status = self.Status.COMPLETE
+            self.completed_at = timezone.now()
+            self.save(update_fields=['status', 'completed_at'])
+            # Completing coursework cancels future unfinished preparation;
+            # it does not fabricate completed study time or erase history.
+            self.study_sessions.filter(is_complete=False, starts_at__gte=self.completed_at).delete()
 
     def reopen(self):
         self.status = self.Status.INCOMPLETE

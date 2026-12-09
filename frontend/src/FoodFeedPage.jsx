@@ -4,6 +4,7 @@ import { ArrowLeft, Bookmark, BookmarkCheck, Flag, Heart, MapPin, Search, Messag
 
 import { api, formatDate } from './api'
 import { displayName, initial } from './friends'
+import AvatarImage from './AvatarImage'
 
 const EMPTY_POST = { place_name: '', description: '', location: '', cuisine: '', rating: '' }
 // #47: long recommendations are shortened in the feed so it stays easy to
@@ -43,7 +44,7 @@ function FoodPostFields({ values, errors, update }) {
       <input name="place_name" value={values.place_name} onChange={update} placeholder="e.g. Mamoun's Falafel" maxLength={200} required />
     </FeedField>
     <FeedField label="Description or recommendation" error={errors.description?.[0]}>
-      <textarea name="description" value={values.description} onChange={update} rows={3} placeholder="What should people order? Why do you like it?" required />
+      <textarea name="description" value={values.description} onChange={update} rows={3} maxLength={5000} placeholder="What should people order? Why do you like it?" required />
     </FeedField>
     <div className="field-pair">
       <FeedField label="Cuisine" hint="Optional" error={errors.cuisine?.[0]}>
@@ -293,7 +294,7 @@ function FoodPostCard({ post, full = false, onChange }) {
     {shortened && <Link className="food-post__more" to={`/community/posts/${post.id}`} aria-label={`Read more about ${post.place_name}`}>Read more</Link>}
     <footer className="food-post__footer">
       <div className="food-post__author">
-        <div className="avatar">{post.author.profile_picture ? <img src={post.author.profile_picture} alt="" /> : initial(post.author)}</div>
+        <div className="avatar"><AvatarImage src={post.author.profile_picture} fallback={initial(post.author)} /></div>
         <span>{displayName(post.author)} · {formatDate(post.created_at, true)}</span>
       </div>
       <div className="food-post__actions">
@@ -325,7 +326,7 @@ function CommentItem({ comment }) {
   const [notice, setNotice] = useState(false)
   const label = `comment by ${displayName(comment.author)}`
   return <li className="food-comment">
-    <div className="avatar">{comment.author.profile_picture ? <img src={comment.author.profile_picture} alt="" /> : initial(comment.author)}</div>
+    <div className="avatar"><AvatarImage src={comment.author.profile_picture} fallback={initial(comment.author)} /></div>
     <div className="food-comment__body">
       <p className="food-comment__meta"><strong>{displayName(comment.author)}</strong> · {formatDate(comment.created_at, true)}</p>
       <p className="food-comment__text">{comment.body}</p>
@@ -550,6 +551,21 @@ export function FoodPostEditPage() {
   </>
 }
 
+// #57: tells a student that an administrator removed something they wrote,
+// and why, so it doesn't just disappear.
+export function RemovedNotice({ removed }) {
+  if (!removed.length) return null
+  return <section className="study-notice study-notice--warning food-post-notice" role="status" aria-label="Removed content">
+    <strong>An administrator removed {removed.length === 1 ? 'something' : 'some things'} you posted.</strong>
+    <ul>
+      {removed.map((item) => <li key={`${item.kind}-${item.id}`}>
+        Your {item.kind === 'post' ? 'post' : 'comment'}{item.kind === 'post' ? ` “${item.title}”` : ` on “${item.title}”`} was removed on {formatDate(item.removed_at, true)}.
+        {item.kind === 'comment' && item.text && <> “{item.text}”</>} Reason: {item.reason}
+      </li>)}
+    </ul>
+  </section>
+}
+
 // #46: create a food post and see it appear in the community feed. Browsing
 // and filtering the feed is #47; photos come after #84's upload setup is
 // reused.
@@ -565,6 +581,8 @@ export function FoodFeedPage() {
   // #52: after deleting a post you land here with a note saying so.
   const [message, setMessage] = useState(useLocation().state?.notice || '')
   const [filters, setFilters] = useState({ query: '', cuisine: '', location: '' })
+  // #57: your own posts and comments an administrator removed recently.
+  const [removed, setRemoved] = useState([])
 
   useEffect(() => {
     let active = true
@@ -575,6 +593,18 @@ export function FoodFeedPage() {
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [attempt])
+
+  useEffect(() => {
+    let active = true
+    // Only a courtesy notice, so a failure to load it is not worth an error.
+    ;(async () => {
+      try {
+        const result = await api('/social/removed/')
+        if (active) setRemoved(result?.removed || [])
+      } catch { /* the notice is optional */ }
+    })()
+    return () => { active = false }
+  }, [])
 
   function replacePost(updated) {
     setPosts((current) => current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)))
@@ -627,6 +657,7 @@ export function FoodFeedPage() {
       </div>
     </form>
     {message && <div className="study-notice study-notice--success food-post-notice" role="status">{message}</div>}
+    <RemovedNotice removed={removed} />
     {posts?.length > 0 && <section className="panel panel--stacked food-feed-filters" aria-label="Filter food recommendations">
       <div className="panel__header"><div><p className="kicker">Find a place</p><h2>Search &amp; filter</h2></div>
         {filtering && <button type="button" className="button button--secondary button--small" onClick={() => setFilters({ query: '', cuisine: '', location: '' })}>Clear filters</button>}

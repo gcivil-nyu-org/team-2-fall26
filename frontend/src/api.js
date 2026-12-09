@@ -37,7 +37,11 @@ export async function api(path, options = {}) {
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) {
-    const error = new Error(data.detail || 'Something went wrong.')
+    const fallback = response.status === 401 ? 'Your session expired. Please sign in again.'
+      : response.status === 404 ? 'This page could not be found or is not available to your account.'
+        : response.status === 403 ? 'Your session may have expired. Refresh the page and sign in again before retrying.'
+          : 'Something went wrong. Please try again.'
+    const error = new Error(data.detail || fallback)
     error.status = response.status
     error.errors = data.errors || {}
     error.warnings = data.warnings || []

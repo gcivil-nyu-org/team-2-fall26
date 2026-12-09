@@ -40,6 +40,8 @@ import {
 import { badgeText, useAlerts } from './alerts'
 import { api, easternHour, formatDate, toEasternInput } from './api'
 import AccountSettings from './AccountSettings'
+import AnnouncementBanner from './AnnouncementBanner'
+import AvatarImage from './AvatarImage'
 import { AvailabilityPage, CalendarPage, sessionLabel } from './StudyPages'
 import { EventsPage, EventDetailPage } from './EventsPage'
 import { FoodFeedPage, FoodPostEditPage, FoodPostPage, SavedPostsPage } from './FoodFeedPage'
@@ -100,8 +102,10 @@ function ProtectedRoute({ children }) {
 
 function GuestRoute({ children }) {
   const { session } = useAuth()
+  const location = useLocation()
+  const from = location.state?.from
   if (session.loading) return <LoadingScreen />
-  if (session.authenticated) return <Navigate to="/dashboard" replace />
+  if (session.authenticated) return <Navigate to={from ? { pathname: from.pathname, search: from.search || '', hash: from.hash || '' } : '/dashboard'} replace />
   return children
 }
 
@@ -151,9 +155,10 @@ export function AppShell({ children }) {
         <div className="sidebar__profile">
           <NavLink to="/profile" onClick={() => setMobileOpen(false)} className="sidebar__profile-link" aria-label="Edit your profile">
             <div className="avatar">
-              {session.user?.profile_picture
-                ? <img src={session.user.profile_picture} alt="" />
-                : (session.user?.first_name?.[0] || session.user?.email?.[0] || '?').toUpperCase()}
+              <AvatarImage
+                src={session.user?.profile_picture}
+                fallback={(session.user?.first_name?.[0] || session.user?.email?.[0] || '?').toUpperCase()}
+              />
             </div>
             <div className="sidebar__identity">
               <strong>{[session.user?.first_name, session.user?.last_name].filter(Boolean).join(' ') || 'Student'}</strong>
@@ -170,7 +175,10 @@ export function AppShell({ children }) {
           <Logo />
           <span className="mobile-header__balance" />
         </header>
-        <main className="page">{children}</main>
+        <main className="page">
+          <AnnouncementBanner refreshKey={location.pathname} />
+          {children}
+        </main>
       </div>
     </div>
   )
@@ -219,7 +227,8 @@ function AuthLayout({ mode }) {
     try {
       await api(isLogin ? '/auth/login/' : '/auth/signup/', { method: 'POST', body: values })
       await refresh()
-      navigate(location.state?.from?.pathname || '/dashboard', { replace: true })
+      const from = location.state?.from
+      navigate(from ? { pathname: from.pathname, search: from.search || '', hash: from.hash || '' } : '/dashboard', { replace: true })
     } catch (error) {
       setErrors(error.errors || { non_field_errors: [error.message] })
     } finally {
@@ -527,7 +536,7 @@ export function Dashboard() {
   const filteredCourses = data.courses.filter((course) =>
     `${course.name} ${course.code}`.toLowerCase().includes(search.toLowerCase()),
   )
-  const firstName = data.user.email.split('@')[0].split(/[._-]/)[0]
+  const firstName = data.user.first_name?.trim() || data.user.email.split('@')[0].split(/[._-]/)[0]
 
   return (
     <>
@@ -546,14 +555,14 @@ export function Dashboard() {
         </div>
       </div>
       <section className="stats-grid" aria-label="Semester summary">
-        <StatCard label="Active courses" value={data.metrics.courses} detail="this semester" icon={BookOpen} tone="violet" />
+        <StatCard label="Total courses" value={data.metrics.courses} detail="across all semesters" icon={BookOpen} tone="violet" />
         <StatCard label="Due this week" value={data.metrics.due_this_week} detail="next 7 days" icon={CalendarDays} tone="green" />
         <StatCard label="Overdue" value={data.metrics.overdue} detail={data.metrics.overdue ? 'needs attention' : 'you’re all clear'} icon={Clock3} tone="orange" />
       </section>
       <div className="dashboard-grid">
         <section className="panel">
           <div className="panel__header">
-            <div><p className="kicker">Courses</p><h2>My semester</h2></div>
+            <div><p className="kicker">Courses</p><h2>My courses</h2></div>
             {data.courses.length > 2 && <label className="search-box"><Search size={16} /><input aria-label="Search courses" placeholder="Search" value={search} onChange={(event) => setSearch(event.target.value)} /></label>}
           </div>
           {filteredCourses.length ? (
@@ -602,7 +611,7 @@ function CourseRow({ course, index }) {
 }
 
 function PlanningMeta({ item }) {
-  if (!item.priority && item.estimated_workload == null) return null
+  if (!item.priority && item.estimated_workload == null && !item.schedule_warning) return null
   return (
     <>
       {item.priority && (
@@ -615,6 +624,7 @@ function PlanningMeta({ item }) {
           <Clock3 size={12} /> {item.estimated_workload}h
         </span>
       )}
+      {item.schedule_warning && <span className="field__error">{item.schedule_warning}</span>}
     </>
   )
 }
@@ -693,7 +703,29 @@ function AssignmentRow({ assignment, onChange, compact = false, completed = fals
   )
 }
 
-function ExamRow({ exam }) {
+function ExamRow({ exam, onChange, deletable = false }) {
+  const [busy, setBusy] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+
+  async function remove() {
+    setBusy(true)
+    setDeleteError('')
+    try {
+      await api(`/exams/${exam.id}/`, { method: 'DELETE' })
+      await onChange?.()
+    } catch {
+      setDeleteError('Couldn’t delete. Try again.')
+    } finally { setBusy(false) }
+  }
+
+  function cancelDelete() {
+    setConfirming(false)
+    setDeleteError('')
+  }
+
+  const edit = <NavLink className="icon-button" to={`/exams/${exam.id}/edit`} aria-label={`Edit ${exam.title}`}><Pencil size={15} /></NavLink>
+
   return (
     <div className="assignment-row">
       <span className="exam-mark" aria-hidden="true"><GraduationCap size={16} /></span>
@@ -704,9 +736,25 @@ function ExamRow({ exam }) {
       <div className="assignment-row__date">
         <PlanningMeta item={exam} />
         <span className="status-pill status-pill--exam">Exam</span>
-        <span>{formatDate(exam.starts_at)}</span>
+        <span>{formatDate(exam.starts_at, true)}</span>
       </div>
-      <NavLink className="icon-button" to={`/exams/${exam.id}/edit`} aria-label={`Edit ${exam.title}`}><Pencil size={15} /></NavLink>
+      {!deletable && edit}
+      {deletable && (
+        <div className={`assignment-row__actions ${confirming ? 'assignment-row__actions--confirm' : ''}`}>
+          {confirming ? (
+            <>
+              <span role="alert" className={deleteError ? 'assignment-row__error' : ''}>{deleteError || `Delete “${exam.title}” and its study sessions?`}</span>
+              <button className="button button--danger button--small" onClick={remove} disabled={busy}>Delete</button>
+              <button className="button button--secondary button--small" onClick={cancelDelete} disabled={busy} autoFocus>Cancel</button>
+            </>
+          ) : (
+            <>
+              {edit}
+              <button className="icon-button" onClick={() => setConfirming(true)} aria-label={`Delete ${exam.title}`}><Trash2 size={15} /></button>
+            </>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -727,7 +775,7 @@ function CourseDetail() {
     setDeleteError('')
     try {
       await api(`/courses/${courseId}/`, { method: 'DELETE' })
-      navigate('/dashboard')
+      navigate('/dashboard', { replace: true })
     } catch {
       setDeleteError('Couldn’t delete this course. Try again.')
       setDeleting(false)
@@ -755,9 +803,7 @@ function CourseDetail() {
       {confirming && (
         <div className="delete-confirm" role="alert">
           <p className={deleteError ? 'delete-confirm__error' : ''}>
-            {deleteError || (course.assignments.length
-              ? `Delete “${course.name}” and its ${course.assignments.length} assignment${course.assignments.length === 1 ? '' : 's'}? This can’t be undone.`
-              : `Delete “${course.name}”? This can’t be undone.`)}
+            {deleteError || `Delete “${course.name}” and all its assignments, exams, study sessions, and imported class meetings? This can’t be undone.`}
           </p>
           <div>
             <button className="button button--danger button--small" onClick={remove} disabled={deleting}>Delete course</button>
@@ -790,7 +836,7 @@ function CourseDetail() {
         </div>
         {course.exams.length ? (
           <div className="assignment-list">
-            {course.exams.map((exam) => <ExamRow key={exam.id} exam={exam} />)}
+            {course.exams.map((exam) => <ExamRow key={exam.id} exam={exam} onChange={load} deletable />)}
           </div>
         ) : (
           <EmptyState icon={GraduationCap} title="No exams yet" body="Add midterms and finals here so you can plan your prep." />
@@ -846,8 +892,8 @@ function CourseFormPage({ editing = false }) {
       const result = await api(editing ? `/courses/${courseId}/` : '/courses/', {
         method: editing ? 'PUT' : 'POST', body: values,
       })
-      navigate(`/courses/${result.course.id}`)
-    } catch (error) { setErrors(error.errors || {}) } finally { setSubmitting(false) }
+      navigate(`/courses/${result.course.id}`, { replace: true })
+    } catch (error) { setErrors(formErrors(error)) } finally { setSubmitting(false) }
   }
 
   if (loading) return <PageSkeleton />
@@ -867,6 +913,7 @@ function CourseFormPage({ editing = false }) {
             {semester?.choices.map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
           </select>
         </Field>
+        {errors._general && <div className="form-alert" role="alert">{errors._general}</div>}
         <FormActions submitting={submitting} label={editing ? 'Save changes' : 'Add course'} cancel={() => navigate(editing ? `/courses/${courseId}` : '/dashboard')} />
       </form>
     </FormPage>
@@ -929,7 +976,7 @@ export function ProfilePage() {
       await api('/profile/', { method: 'PUT', body: values })
       await refresh()
       setSaved(true)
-    } catch (error) { setErrors(error.errors || {}) } finally { setSubmitting(false) }
+    } catch (error) { setErrors(formErrors(error)) } finally { setSubmitting(false) }
   }
 
   function updatePassword(event) {
@@ -1009,9 +1056,10 @@ export function ProfilePage() {
             onClick={() => fileInputRef.current?.click()}
             aria-label={picture ? 'Change profile photo' : 'Upload a profile photo'}
           >
-            {picture
-              ? <img src={picture} alt="" />
-              : (values.first_name?.[0] || email?.[0] || '?').toUpperCase()}
+            <AvatarImage
+              src={picture}
+              fallback={(values.first_name?.[0] || email?.[0] || '?').toUpperCase()}
+            />
             <span className="avatar__badge"><Camera size={13} /></span>
           </button>
           {picture && (
@@ -1032,13 +1080,14 @@ export function ProfilePage() {
         <Field label="Last name" error={errors.last_name?.[0]}>
           <input name="last_name" value={values.last_name} onChange={update} required />
         </Field>
-        <Field label="Bio" hint={`${values.bio.length} / ${BIO_MAX_LENGTH}`} error={errors.bio?.[0]}>
+        <Field label="Bio" hint={`${Array.from(values.bio).length} / ${BIO_MAX_LENGTH}`} error={errors.bio?.[0]}>
           <textarea name="bio" rows="3" value={values.bio} onChange={update} placeholder="e.g. CS junior, into ML and climbing. Happy to study for algorithms together." aria-describedby="bio-visibility" />
           <span id="bio-visibility" className="field__note">Your friends and anyone you have a pending friend request with can see this, unless you hide it under Privacy in Account settings.</span>
         </Field>
         <Field label="Email">
           <input value={email} disabled />
         </Field>
+        {errors._general && <div className="form-alert" role="alert">{errors._general}</div>}
         <FormActions submitting={submitting} label="Save changes" cancel={() => navigate('/dashboard')} />
       </form>
       <div className="editor-card">
@@ -1128,8 +1177,8 @@ function AssignmentFormPage({ editing = false }) {
       await api(editing ? `/assignments/${assignmentId}/` : `/courses/${courseId}/assignments/`, {
         method: editing ? 'PUT' : 'POST', body: values,
       })
-      navigate(`/courses/${course.id}`)
-    } catch (error) { setErrors(error.errors || {}) } finally { setSubmitting(false) }
+      navigate(`/courses/${course.id}`, { replace: true })
+    } catch (error) { setErrors(formErrors(error)) } finally { setSubmitting(false) }
   }
 
   if (loading) return <PageSkeleton />
@@ -1143,7 +1192,7 @@ function AssignmentFormPage({ editing = false }) {
     >
       <form onSubmit={submit} className="editor-card">
         <Field label="Assignment title" error={errors.title?.[0]}><input name="title" value={values.title} onChange={update} placeholder="e.g. Sprint retrospective" autoFocus required /></Field>
-        <Field label="Deadline" hint="Time zone: Eastern" error={errors.due_date?.[0]}><input name="due_date" type="datetime-local" value={values.due_date} onChange={update} onInput={update} required /></Field>
+        <Field label="Deadline" hint="Time zone: Eastern" error={errors.due_date?.[0]}><input name="due_date" type="datetime-local" min="1900-01-01T00:00" max="2100-12-31T23:59" value={values.due_date} onChange={update} onInput={update} required /></Field>
         <div className="field-pair">
           <Field label="Priority" hint="Optional" error={errors.priority?.[0]}>
             <select name="priority" value={values.priority} onChange={update}>
@@ -1158,6 +1207,7 @@ function AssignmentFormPage({ editing = false }) {
           </Field>
         </div>
         <Field label="Description" hint="Optional" error={errors.description?.[0]}><textarea name="description" rows="4" value={values.description} onChange={update} placeholder="Add context, requirements, or a quick note…" /></Field>
+        {errors._general && <div className="form-alert" role="alert">{errors._general}</div>}
         <FormActions submitting={submitting} label={editing ? 'Save changes' : 'Add assignment'} cancel={() => navigate(`/courses/${course.id}`)} />
       </form>
     </FormPage>
@@ -1219,8 +1269,8 @@ function ExamFormPage({ editing = false }) {
       await api(editing ? `/exams/${examId}/` : `/courses/${courseId}/exams/`, {
         method: editing ? 'PUT' : 'POST', body: values,
       })
-      navigate(`/courses/${course.id}`)
-    } catch (error) { setErrors(error.errors || {}) } finally { setSubmitting(false) }
+      navigate(`/courses/${course.id}`, { replace: true })
+    } catch (error) { setErrors(formErrors(error)) } finally { setSubmitting(false) }
   }
 
   if (loading) return <PageSkeleton />
@@ -1234,7 +1284,7 @@ function ExamFormPage({ editing = false }) {
     >
       <form onSubmit={submit} className="editor-card">
         <Field label="Exam title" error={errors.title?.[0]}><input name="title" value={values.title} onChange={update} placeholder="e.g. Midterm" autoFocus required /></Field>
-        <Field label="Date and time" hint="Time zone: Eastern" error={errors.starts_at?.[0]}><input name="starts_at" type="datetime-local" value={values.starts_at} onChange={update} onInput={update} required /></Field>
+        <Field label="Date and time" hint="Time zone: Eastern" error={errors.starts_at?.[0]}><input name="starts_at" type="datetime-local" min="1900-01-01T00:00" max="2100-12-31T23:59" value={values.starts_at} onChange={update} onInput={update} required /></Field>
         <div className="field-pair">
           <Field label="Priority" hint="Optional" error={errors.priority?.[0]}>
             <select name="priority" value={values.priority} onChange={update}>
@@ -1249,6 +1299,7 @@ function ExamFormPage({ editing = false }) {
           </Field>
         </div>
         <Field label="Location" hint="Optional" error={errors.location?.[0]}><input name="location" value={values.location} onChange={update} placeholder="e.g. 370 Jay St, Room 202" /></Field>
+        {errors._general && <div className="form-alert" role="alert">{errors._general}</div>}
         <FormActions submitting={submitting} label={editing ? 'Save changes' : 'Add exam'} cancel={() => navigate(`/courses/${course.id}`)} />
       </form>
     </FormPage>
@@ -1298,8 +1349,18 @@ function EmptyState({ icon: Icon, title, body, action }) {
   return <div className="empty-state"><span><Icon size={23} /></span><h3>{title}</h3><p>{body}</p>{action}</div>
 }
 
+function formErrors(error) {
+  const fields = error.errors || {}
+  return { ...fields, _general: fields.non_field_errors?.[0] || fields.__all__?.[0] ||
+    (Object.keys(fields).length ? '' : error.status === 401 || error.status === 403
+      ? 'Your session may have expired. Sign in again and retry.'
+      : error.message || 'Could not save your changes. Check your connection and try again.') }
+}
+
 function ErrorState({ message, onRetry }) {
-  return <div className="empty-state empty-state--page" role="alert"><span><X size={23} /></span><h3>We hit a snag</h3><p>{message}</p><button className="button button--soft" onClick={onRetry}>Try again</button><a className="text-link" href="/app/login">Go to sign in</a></div>
+  if (/not found|could not be found|not available/i.test(message)) return <NotFound />
+
+  return <div className="empty-state empty-state--page" role="alert"><span><X size={23} /></span><h3>We hit a snag</h3><p>{message}</p><button className="button button--soft" onClick={onRetry}>Try again</button>{/session|Authentication/i.test(message) && <a className="text-link" href="/app/login">Go to sign in</a>}</div>
 }
 
 function PageSkeleton() {

@@ -205,6 +205,22 @@ buildable as those stories are worded unless the team adds real,
 user-chosen usernames as their own feature first; in the meantime, name and
 email are the only real identifiers these stories can use.
 
+## Inviting a friend to an NYU event (#25)
+
+On an upcoming event's page, **Invite a friend** lets a student pick one of
+their friends and add an optional note. The invite arrives as a message in
+their conversation (and counts toward the friend's unread-messages badge),
+showing the event's title, time, location and host with a link to the event.
+The friend accepts by pressing **Save to calendar** on the invite, which puts
+the event on their own calendar. Sending an invite also saves the event to
+the inviter's calendar, since they're going.
+
+`POST /api/events/<eventId>/invite/` takes `friend_id` and an optional
+`note`. It only works for confirmed events that haven't started (400
+otherwise), and only for accepted friends: anyone else is a 404, as for
+sharing a food post (#22). If the event is later cancelled the invite says
+so; if it disappears, the invite says it is no longer available.
+
 ## Privacy settings (#31)
 
 Students choose what other students can see about them from the **Privacy** section at the top of **Account settings** (click **Edit privacy** to open the switches). Three things can be hidden independently: **email address**, **bio**, and **profile photo**. Everything is visible by default, which is how the app behaved before this existed. A student's **name is always visible**, so friends and friend requests can still tell who is who.
@@ -215,6 +231,41 @@ Students choose what other students can see about them from the **Privacy** sect
 - Because that would leave a nameless student unrecognizable, the Privacy section shows a note linking to Edit profile whenever the email is hidden and no name is set.
 - Hiding something only affects what *other* students see. The student still sees their own email, bio and photo everywhere, and the stored values are untouched, so switching a setting back on restores them.
 - Friend requests are still sent by typing an email address, so hiding your email does not stop someone who already knows it from finding you. This is about what the app *shows*, not about making an account unfindable.
+
+## Friends going to an NYU event (#27)
+
+A friend is "going" to an event when they have saved it to their calendar
+(Save to calendar is the app's RSVP; Engage's own RSVPs aren't in its public
+feed). An event's page lists the friends going, each linked to their profile
+with a Message link, and each card in the event list shows "2 friends going".
+The **Friends going** filter shows only events at least one friend saved.
+
+Only accepted friends with active accounts count, and you never appear in
+your own list. A student can leave themselves out of every friend's list
+with **Show friends the events I'm going to** under Privacy (on by default,
+like the other privacy settings); names and photos still follow each friend's
+other privacy choices. `GET /api/events/<eventId>/` includes `friends_going`,
+`GET /api/events/` includes `friends_going_count` per event and accepts
+`friends=true`.
+
+## Event recommendations (#33)
+
+**Recommended for you** at the top of the Events page shows up to six upcoming
+events you haven't saved yet, each with the reason it was picked ("Because
+you're interested in Arts", or "Similar to events you've saved"). Use
+**Choose interests** / **Edit interests** to pick up to 20 of the NYU Engage
+categories on upcoming events.
+
+Events are ranked by how many of their categories you picked as interests,
+then by how many match categories of events you've saved before, then by
+friends going (#27), then soonest first. Cancelled, past and already-saved
+events are never recommended. With no interests and no saved events, the
+section asks you to choose some interests.
+
+`GET`/`PUT /api/events/interests/` reads or replaces your interests
+(`{"categories": [...]}`, names from `available`). `GET
+/api/events/recommended/` returns `recommendations` (event payloads plus
+`reason` and `matched_interests`), `interests` and `needs_interests`.
 
 ## Notification settings (#37)
 
@@ -276,6 +327,10 @@ Run `python manage.py migrate` after updating to apply the assignment schema cha
 Existing deadlines retain their stored instant; existing assignments
 without a deadline remain readable. New submissions must include a deadline.
 
+Exams can be deleted from the course page (**Delete** icon next to the exam, with a
+confirmation). Deleting an exam also removes the study sessions planned for it; the course
+and its other exams and assignments are unaffected (`DELETE /api/exams/<id>/`, owner only).
+
 ## Account deactivation and deletion (#36)
 
 Open **Account settings** from the sidebar (`/app/settings/account`). Both
@@ -325,6 +380,66 @@ Super administrators manage access from **Accounts → Users**:
 - **Audit trail:** every grant and revoke is recorded in the account's **History**. Access lives on the account in the database, so it stays after refreshing, signing out, or signing in again.
 
 No database migration is needed.
+
+## Removing inappropriate content (#57)
+
+Administrators remove community posts and comments that break the guidelines from the Django admin (**Social > Food posts** and **Social > Post comments**). They can also get there from the reported-content queue (**Social > Content reports**): each report shows whether its content is still visible, removed, or hidden because its post was removed, and links to "Review and remove".
+
+- **Remove:** select posts or comments and choose "Remove selected ...", or open one and click "Remove post" / "Remove comment". A confirmation page lists what will be removed and requires a reason (up to 300 characters); nothing is removed until it is confirmed.
+- **Community visibility:** a removed post disappears from the feed, its page, saved lists, likes, reports and shares (a shared card shows "no longer available"). A removed comment disappears from its post and from the post's comment count. Nothing is deleted, so either can be restored with "Restore selected ..." / "Restore post" / "Restore comment". Removing a post hides its comments too. The author cannot delete or edit a removed post, so the record stays.
+- **Record:** each post or comment stores who removed it, when and why, and its History in the admin lists every removal and restore.
+- **The author is told:** for 30 days after a removal, the author sees a notice on the Food feed naming the post or comment and the reason the administrator gave (only the author sees it, and it goes away if the content is restored). The reason is therefore written for the author to read.
+- **Reports:** removing a post or comment marks its open reports as reviewed (by the administrator who removed it) and says so in each report's History. Restoring does not reopen them; use "Reopen" if needed (#56).
+- **Who can:** only active administrators holding the `remove_foodpost` / `remove_postcomment` permission. The Administrators group gets both automatically, and existing groups are updated after `migrate`. Students cannot remove anyone's content, and posts and comments cannot be edited or deleted in the admin.
+
+Run `python manage.py migrate` to add the removal fields.
+
+## Reviewing reported content (#56)
+
+Students report posts and comments from the community (#67). Administrators review them in the Django admin under **Social > Content reports**.
+
+- **The queue:** every report lists the reported post or comment, who wrote it, the reason, who reported it, how many students reported the same content, its review status (Open or Reviewed) and whether the content is still visible or was removed. Open reports come first, then the newest. Filter by review status, post or comment, reason and date; search by reporter, author or text.
+- **A report's page** shows the reason and the reporter's details, the full post or comment (a comment shows the post it is on), who posted it, and links to "View on site" (the community page) and "Review in admin" (the content's own admin page). Administrators who can remove content also get a "Remove this post/comment" button (#57).
+- **Mark as reviewed:** select reports and choose "Mark selected reports as reviewed", or use the button on a report's page. It records who reviewed it and when, and is written to the report's History. "Reopen" undoes it. Reviewing never changes or hides the content, and students never see review status. Removing the content (#57) also closes its open reports. A comment on a removed post shows "Hidden (post removed)".
+- **Who can:** only active administrators. Viewing needs `view_contentreport` and marking needs `review_contentreport`; the Administrators group holds both (existing groups are updated after `migrate`). Students cannot see reports. Reports cannot be added, edited or deleted in the admin.
+
+Run `python manage.py migrate` to add the review fields.
+
+## Platform activity (#59)
+
+Administrators see basic platform activity at **Platform activity** on the admin home page (`/admin/activity/`). It is grouped into categories, and each one links to the matching admin list:
+
+- **Users:** student accounts (active, deactivated, joined and signed in during the period, never signed in). Super administrators also see how many administrator accounts there are.
+- **Posts** and **Comments:** how many students can see, how many were posted in the period, and how many administrators removed (#57).
+- **Reports:** open, open on posts and comments, how old the oldest open report is, reviewed, new in the period, and the period's reports by reason (#56). Open reports and reports waiting 7 days or more are marked "needs attention".
+
+Pick the last 7, 30 or 90 days at the top. The page shows counts only, never what students wrote.
+
+- **Who can:** a category appears only for administrators who may already view that data in the admin (`view_user`, `view_foodpost`, `view_postcomment`, `view_contentreport`). The Administrators group has all four, so it sees everything. Staff with none of them get "permission denied".
+- **Students:** they cannot open it; the admin sends them to its sign-in page like every other admin URL. The page is read-only.
+
+## Managing community content (#58)
+
+Administrators view and manage what students can see under **Social > Food posts** and **Social > Post comments**, newest first. Removing content is described under "Removing inappropriate content" (#57).
+
+- **View:** each row shows the author, when it was posted, how many times students reported it, and its status: Visible, Removed, or Hidden (a deactivated account, or for a comment its post was removed). A post's row also shows how many comments it has and links to them, and a post's or comment's own page shows the full text.
+- **Search:** posts by place, description, cuisine, location or author (name or email); comments by text, post or author.
+- **Filter:** status (visible to students, hidden, removed), reported or never reported, cuisine and rating (posts), and date, plus the date browser above the list. Filters and search combine.
+- **Remove or restore:** select what you found and use the actions, or open one; the change shows for students right away.
+- **Who can:** viewing needs `view_foodpost` / `view_postcomment` and removing needs `remove_foodpost` / `remove_postcomment`. The Administrators group has all four. Students cannot open these pages, and the lists show only what the admin already could.
+
+No database migration is needed.
+
+## Platform settings (#55)
+
+Administrators manage platform-wide settings in the Django admin under **Accounts > Platform settings**. Today there is one group, the **announcement banner**: a message (up to 300 characters) shown at the top of every page for every signed-in student, in an Information or Warning style.
+
+- **View and update:** the page lists the settings, and **Save** applies them. A message is required to turn the announcement on. Turning it off keeps the message so it can be shown again later.
+- **Confirmation:** every save says exactly what changed (for example "announcement turned on, announcement message updated"), or says nothing changed. The page also shows whether the announcement is currently showing, and who made the last change and when. Each change is in the settings' **History** too.
+- **Persistence:** settings are stored in the database, so they stay in effect after refreshing, signing out or deploying. Students see a new or removed announcement the next time they open a page.
+- **Who can:** only administrators holding `view_platformsettings` (see the page) and `change_platformsettings` (update it). The Administrators group gets both automatically, and existing groups are updated after `migrate`. Staff who can only view see the page read-only. Students cannot open the admin page, and the only thing they can read is the announcement itself (`GET /api/announcement/`, sign-in required, read-only); they never see who changed it or when.
+
+Run `python manage.py migrate` to add the settings table.
 
 ## Database
 
@@ -388,6 +503,11 @@ in the applicable EB environment. Use a properly scoped EC2 instance role
 rather than embedding static AWS keys in environment properties. Flagging this the same way the SMTP setup was flagged for
 password reset: it's an infrastructure/ops task for whoever manages the EB
 environments and AWS account, not something this app's code alone can finish.
+
+**Missing photos never show as broken images (#175).** Wherever a profile photo is shown
+(sidebar, profile page, friends, messages, community feed and comments), the app falls back to
+the student's initial if the image can't be loaded. Until S3 is configured, production refuses
+new uploads with a clear message (see above); `/media/` is not served by the app in production.
 
 **Also fixed:** EB's default nginx config caps uploads at 1MB, below our 2MB
 app-level limit, which would reject a valid upload before it even reached

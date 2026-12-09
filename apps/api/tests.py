@@ -8,12 +8,12 @@ from unittest import mock
 from django.conf import settings
 from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.templatetags.static import static
 from django.urls import reverse
 from django.utils import timezone
 
-from apps.accounts.models import User
+from apps.accounts.models import PlatformSettings, User
 from apps.coursework.models import Assignment, Course, Exam
 from apps.study.models import StudySession
 
@@ -232,7 +232,7 @@ class ProfileApiTests(ApiTestCase):
         self.assertEqual(response.json()['user'], {
             'id': self.user.pk, 'email': 'student@nyu.edu', 'first_name': 'Jane', 'last_name': 'Doe',
             'profile_picture': None, 'bio': '',
-            'show_email': True, 'show_bio': True, 'show_profile_picture': True,
+            'show_email': True, 'show_bio': True, 'show_profile_picture': True, 'show_event_attendance': True,
         })
 
     def test_put_updates_the_name(self):
@@ -718,6 +718,48 @@ class CourseworkApiTests(ApiTestCase):
         self.client.logout()
         self.assertEqual(self.client.get(url).status_code, 401)
 
+    def test_delete_removes_exam_and_its_study_sessions(self):
+        exam = Exam.objects.create(
+            course=self.course, title='Midterm', starts_at=timezone.now() + timedelta(days=3),
+        )
+        sibling = Exam.objects.create(
+            course=self.course, title='Final', starts_at=timezone.now() + timedelta(days=20),
+        )
+        start = timezone.now() + timedelta(days=1)
+        StudySession.objects.create(exam=exam, starts_at=start, ends_at=start + timedelta(hours=1))
+        kept = StudySession.objects.create(exam=sibling, starts_at=start, ends_at=start + timedelta(hours=1))
+        url = reverse('api:exam', args=[exam.pk])
+
+        response = self.client.delete(url)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {'ok': True})
+        self.assertFalse(Exam.objects.filter(pk=exam.pk).exists())
+        self.assertFalse(StudySession.objects.filter(exam_id=exam.pk).exists())
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.assertTrue(StudySession.objects.filter(pk=kept.pk).exists())
+        course = self.client.get(reverse('api:course', args=[self.course.pk])).json()['course']
+        self.assertEqual([item['title'] for item in course['exams']], ['Final'])
+        upcoming = [item['title'] for item in self.client.get(reverse('api:dashboard')).json()['upcoming']]
+        self.assertIn('Final', upcoming)
+        self.assertNotIn('Midterm', upcoming)
+        self.assertTrue(Course.objects.filter(pk=self.course.pk).exists())
+
+    def test_exam_delete_is_limited_to_the_owner(self):
+        exam = Exam.objects.create(
+            course=self.course, title='Midterm', starts_at=timezone.now() + timedelta(days=3),
+        )
+        url = reverse('api:exam', args=[exam.pk])
+        other = User.objects.create_user(
+            username='other@nyu.edu', email='other@nyu.edu', password='pass12345',
+        )
+        self.client.force_login(other)
+        self.assertEqual(self.client.delete(url).status_code, 404)
+        self.client.logout()
+        self.assertEqual(self.client.delete(url).status_code, 401)
+        self.assertTrue(Exam.objects.filter(pk=exam.pk).exists())
+
     def test_add_exam_rejects_missing_or_invalid_fields(self):
         url = reverse('api:course_exams', args=[self.course.pk])
         response = self.json_post(url, {'title': '', 'starts_at': '', 'location': ''})
@@ -893,3 +935,82 @@ class ReactShellTests(TestCase):
     def test_removed_template_routes_are_not_exposed(self):
         self.assertEqual(self.client.get('/accounts/login/').status_code, 404)
         self.assertEqual(self.client.get('/courses/1/').status_code, 404)
+
+
+# The admin page used in the last test links to Django's admin CSS; see apps/accounts/test_admin.py.
+@override_settings(STORAGES={
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage'},
+})
+class AnnouncementApiTests(TestCase):
+    """#55: students read the announcement administrators set in the platform settings."""
+
+    url = '/api/announcement/'
+
+    def setUp(self):
+        self.student = User.objects.create_user(username='sam@nyu.edu', email='sam@nyu.edu', password='a-strong-test-password-2026')
+        self.client.force_login(self.student)
+
+    def publish(self, message='Finals week: the library is open 24 hours.', level='info', enabled=True):
+        settings = PlatformSettings.load()
+        settings.announcement_enabled, settings.announcement_message, settings.announcement_level = enabled, message, level
+        settings.updated_by = self.student
+        settings.save()
+
+    def test_nothing_is_announced_by_default(self):
+        self.assertEqual(self.client.get(self.url).json(), {'announcement': None})
+
+    def test_reading_the_announcement_never_writes_to_the_database(self):
+        self.assertEqual(PlatformSettings.objects.count(), 0)
+        self.client.get(self.url)
+        self.assertEqual(PlatformSettings.objects.count(), 0)
+
+    def test_students_see_the_announcement_while_it_is_on(self):
+        self.publish(level='warning')
+        self.assertEqual(self.client.get(self.url).json(), {
+            'announcement': {'message': 'Finals week: the library is open 24 hours.', 'level': 'warning'},
+        })
+
+    def test_it_disappears_when_turned_off_but_is_kept(self):
+        self.publish(enabled=False)
+        self.assertEqual(self.client.get(self.url).json(), {'announcement': None})
+        self.assertEqual(PlatformSettings.load().announcement_message, 'Finals week: the library is open 24 hours.')
+
+    def test_a_blank_message_is_never_announced(self):
+        self.publish(message='   ')
+        self.assertEqual(self.client.get(self.url).json(), {'announcement': None})
+
+    def test_only_the_message_and_style_are_shared(self):
+        self.publish()
+        body = self.client.get(self.url).json()['announcement']
+        self.assertEqual(set(body), {'message', 'level'})
+        self.assertNotIn('sam@nyu.edu', self.client.get(self.url).content.decode())
+
+    def test_signed_out_visitors_are_refused(self):
+        self.publish()
+        response = Client().get(self.url)
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn('library', response.content.decode())
+
+    def test_the_answer_is_never_cached(self):
+        self.publish()
+        control = self.client.get(self.url)['Cache-Control']
+        self.assertIn('no-cache', control)
+        self.assertIn('no-store', control)
+
+    def test_students_cannot_change_it_through_the_api(self):
+        for method in ('post', 'put', 'patch', 'delete'):
+            response = getattr(self.client, method)(self.url, data='{"message": "x"}', content_type='application/json')
+            self.assertEqual(response.status_code, 405, method)
+        self.assertFalse(PlatformSettings.load().announcement_enabled)
+
+    def test_a_change_in_the_admin_reaches_students_right_away(self):
+        self.client.logout()
+        root = User.objects.create_superuser(username='root@nyu.edu', email='root@nyu.edu', password='a-strong-test-password-2026')
+        self.client.force_login(root)
+        self.client.post('/admin/accounts/platformsettings/1/change/', {
+            'announcement_enabled': 'on', 'announcement_message': 'Welcome back!', 'announcement_level': 'info', '_save': 'Save',
+        })
+        student = Client()
+        student.force_login(self.student)
+        self.assertEqual(student.get(self.url).json()['announcement']['message'], 'Welcome back!')

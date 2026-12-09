@@ -1,5 +1,6 @@
 import json
 import logging
+from django.conf import settings
 from datetime import timedelta
 
 from django.contrib.auth import authenticate, login, logout, update_session_auth_hash
@@ -14,13 +15,14 @@ from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from apps.accounts.forms import (
     AccountActionForm, NotificationPreferencesForm, PrivacySettingsForm, ProfileForm, ProfilePictureForm, SignUpForm,
 )
-from apps.accounts.models import DEADLINE_REMINDER_HOUR_CHOICES, STUDY_REMINDER_MINUTE_CHOICES, User
+from apps.accounts.models import DEADLINE_REMINDER_HOUR_CHOICES, STUDY_REMINDER_MINUTE_CHOICES, PlatformSettings, User
 from apps.coursework.forms import AssignmentForm, CourseForm, ExamForm
 from apps.coursework.models import Assignment, Course, Exam
 from apps.study.models import StudySession
@@ -31,7 +33,8 @@ logger = logging.getLogger(__name__)
 
 def _json_body(request):
     try:
-        return json.loads(request.body or '{}')
+        body = json.loads(request.body or '{}')
+        return body if isinstance(body, dict) else None
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None
 
@@ -60,6 +63,7 @@ def _user_payload(user):
         'show_email': user.show_email,
         'show_bio': user.show_bio,
         'show_profile_picture': user.show_profile_picture,
+        'show_event_attendance': user.show_event_attendance,
     }
 
 
@@ -95,6 +99,7 @@ def _assignment_payload(assignment):
         'status': assignment.status,
         'completed_at': completed_at,
         'is_overdue': assignment.is_overdue,
+        'schedule_warning': _schedule_warning(assignment, assignment.due_date),
         'course': {
             'id': assignment.course_id,
             'name': assignment.course.name,
@@ -110,6 +115,7 @@ def _exam_payload(exam):
         'title': exam.title,
         'starts_at': timezone.localtime(exam.starts_at).isoformat(),
         'location': exam.location,
+        'schedule_warning': _schedule_warning(exam, exam.starts_at),
         'priority': exam.priority,
         'priority_label': exam.get_priority_display() if exam.priority else '',
         'estimated_workload': (
@@ -123,6 +129,12 @@ def _exam_payload(exam):
             'code': exam.course.code,
         },
     }
+
+
+def _schedule_warning(item, deadline):
+    if deadline and item.study_sessions.filter(is_complete=False, ends_at__gt=deadline, starts_at__gte=timezone.now()).exists():
+        return 'Study sessions extend beyond this deadline. Review the calendar or regenerate your study plan.'
+    return ''
 
 
 def _upcoming_payload(assignments, exams):
@@ -197,6 +209,23 @@ def _semester_payload(instance=None):
     }
 
 
+@never_cache
+@require_GET
+def announcement_view(request):
+    # #55: the announcement administrators set in the platform settings. Only
+    # what students are meant to read is returned, and only while it is on.
+    if not request.user.is_authenticated:
+        return _unauthorized()
+    # A plain read: the settings row is created by the admin, never by a student's request.
+    platform = PlatformSettings.objects.filter(pk=1).first()
+    if platform is None or not platform.announcement_is_live:
+        return JsonResponse({'announcement': None})
+    return JsonResponse({'announcement': {
+        'message': platform.announcement_message,
+        'level': platform.announcement_level,
+    }})
+
+
 @ensure_csrf_cookie
 @require_GET
 def session_view(request):
@@ -214,6 +243,10 @@ def login_view(request):
     email = str(body.get('email', '')).strip().lower()
     user = authenticate(request, username=email, password=body.get('password', ''))
     if user is None:
+        inactive = User.objects.filter(email=email, is_active=False).first()
+        password = body.get('password')
+        if inactive and isinstance(password, str) and inactive.check_password(password):
+            return JsonResponse({'errors': {'non_field_errors': ['This account is deactivated. Ask an administrator to reactivate it before signing in.']}}, status=400)
         return JsonResponse({'errors': {'non_field_errors': ['The email or password is incorrect.']}}, status=400)
     login(request, user)
     return JsonResponse({'user': _user_payload(user)})
@@ -288,7 +321,7 @@ def password_reset_request_view(request):
     if body is None:
         return JsonResponse({'detail': 'Invalid JSON.'}, status=400)
     email = str(body.get('email', '')).strip().lower()
-    user = User.objects.filter(email=email).first()
+    user = User.objects.filter(email=email, is_active=True).first()
     if user is not None:
         uid = urlsafe_base64_encode(force_bytes(user.pk))
         token = default_token_generator.make_token(user)
@@ -322,9 +355,11 @@ def password_reset_confirm_view(request):
         user = User.objects.get(pk=urlsafe_base64_decode(body.get('uid', '')).decode())
     except (TypeError, ValueError, OverflowError, User.DoesNotExist):
         user = None
-    if user is None or not default_token_generator.check_token(user, body.get('token', '')):
+    if user is None or not user.is_active or not isinstance(body.get('token'), str) or not default_token_generator.check_token(user, body.get('token', '')):
         return JsonResponse({'detail': 'This reset link is invalid or has expired.'}, status=400)
     password = body.get('password', '')
+    if not isinstance(password, str) or not isinstance(body.get('password_confirm', ''), str):
+        return JsonResponse({'errors': {'password': ['Enter a valid password.']}}, status=400)
     if password != body.get('password_confirm', ''):
         return JsonResponse({'errors': {'password_confirm': ['Passwords do not match.']}}, status=400)
     try:
@@ -353,7 +388,7 @@ def profile_view(request):
     return JsonResponse({'user': _user_payload(user)})
 
 
-PRIVACY_FIELDS = ('show_email', 'show_bio', 'show_profile_picture')
+PRIVACY_FIELDS = ('show_email', 'show_bio', 'show_profile_picture', 'show_event_attendance')
 
 
 @require_http_methods(['PUT'])
@@ -387,6 +422,8 @@ def profile_privacy_view(request):
 def profile_picture_view(request):
     if not request.user.is_authenticated:
         return _unauthorized()
+    if request.method == 'POST' and not settings.MEDIA_UPLOADS_ENABLED:
+        return JsonResponse({'detail': 'Profile photo uploads are temporarily unavailable. The administrator needs to configure media storage.'}, status=503)
     # Capture the old file's storage name up front. We delete it through
     # storage directly (below) rather than via its FieldFile.delete(), because
     # FieldFile.delete() also resets request.user.profile_picture on this
@@ -484,6 +521,8 @@ def change_password_view(request):
     current_password = body.get('current_password', '')
     new_password = body.get('new_password', '')
     new_password_confirm = body.get('new_password_confirm', '')
+    if any(not isinstance(value, str) for value in (current_password, new_password, new_password_confirm)):
+        return JsonResponse({'errors': {'new_password': ['Enter a valid password.']}}, status=400)
     if not request.user.check_password(current_password):
         return JsonResponse({'errors': {'current_password': ['Current password is incorrect.']}}, status=400)
     if new_password != new_password_confirm:
@@ -608,7 +647,7 @@ def course_exams_view(request, pk):
     return JsonResponse({'exam': _exam_payload(exam)}, status=201)
 
 
-@require_http_methods(['GET', 'PUT'])
+@require_http_methods(['GET', 'PUT', 'DELETE'])
 def exam_view(request, pk):
     if not request.user.is_authenticated:
         return _unauthorized()
@@ -617,6 +656,10 @@ def exam_view(request, pk):
     )
     if request.method == 'GET':
         return JsonResponse({'exam': _exam_payload(exam)})
+    if request.method == 'DELETE':
+        # Study sessions planned for the exam go with it (CASCADE).
+        exam.delete()
+        return JsonResponse({'ok': True})
     body = _json_body(request)
     if body is None:
         return JsonResponse({'detail': 'Invalid JSON.'}, status=400)

@@ -17,10 +17,10 @@ class FriendRequestQuerySet(models.QuerySet):
         )
 
     def pending(self):
-        return self.filter(status=FriendRequest.Status.PENDING)
+        return self.filter(status=FriendRequest.Status.PENDING, sender__is_active=True, recipient__is_active=True)
 
     def accepted(self):
-        return self.filter(status=FriendRequest.Status.ACCEPTED)
+        return self.filter(status=FriendRequest.Status.ACCEPTED, sender__is_active=True, recipient__is_active=True)
 
 
 class FriendRequest(models.Model):
@@ -128,6 +128,13 @@ class DirectMessage(models.Model):
         'FoodPost', on_delete=models.SET_NULL, null=True, blank=True, related_name='shares',
     )
     shares_post = models.BooleanField(default=False)
+    # #25: an NYU event the sender invited this friend to. Like shared posts,
+    # the message stays if the event disappears, and shares_event lets the
+    # conversation say so.
+    shared_event = models.ForeignKey(
+        'events.Event', on_delete=models.SET_NULL, null=True, blank=True, related_name='invites',
+    )
+    shares_event = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
     # When the recipient opened the conversation. Null means unread (#37).
     read_at = models.DateTimeField(blank=True, null=True)
@@ -149,8 +156,9 @@ class FoodPostQuerySet(models.QuerySet):
     def community(self):
         # #47: the posts other students can browse. Posts by a deactivated
         # account stay hidden (and come back if it's reactivated); a deleted
-        # account's posts are already gone with it.
-        return self.filter(author__is_active=True)
+        # account's posts are already gone with it. A post an administrator
+        # removed (#57) is hidden everywhere until it is restored.
+        return self.filter(author__is_active=True, removed_at__isnull=True)
 
     def with_saved(self, user):
         # #53: marks each post the student has saved, for the Save button.
@@ -176,7 +184,9 @@ class FoodPostQuerySet(models.QuerySet):
     def with_comment_count(self):
         # #49: comments the community can see, so the count matches the list.
         return self.annotate(comment_count=models.Count(
-            'comments', filter=models.Q(comments__author__is_active=True), distinct=True,
+            'comments',
+            filter=models.Q(comments__author__is_active=True, comments__removed_at__isnull=True),
+            distinct=True,
         ))
 
 
@@ -199,6 +209,18 @@ class FoodPost(models.Model):
         validators=[MinValueValidator(1), MaxValueValidator(5)],
     )
     created_at = models.DateTimeField(auto_now_add=True)
+    # #57: an administrator can remove a post that breaks the community
+    # guidelines. It is hidden from every student but kept, with who removed it,
+    # when and why, so the removal can be reviewed or undone.
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='removed_food_posts',
+    )
+    removal_reason = models.CharField(max_length=300, blank=True)
 
     objects = FoodPostQuerySet.as_manager()
 
@@ -206,6 +228,7 @@ class FoodPost(models.Model):
         # -id breaks ties between posts created in the same instant, so the
         # feed's newest-first order is always stable.
         ordering = ['-created_at', '-id']
+        permissions = [('remove_foodpost', 'Can remove and restore community posts')]
         constraints = [
             # The form already limits ratings to 1–5; this keeps the admin or
             # any future caller from saving something the feed can't display.
@@ -214,6 +237,10 @@ class FoodPost(models.Model):
                 name='food_post_rating_1_to_5',
             ),
         ]
+
+    @property
+    def is_removed(self):
+        return self.removed_at is not None
 
     def __str__(self):
         return self.place_name
@@ -244,8 +271,9 @@ class SavedPost(models.Model):
 class PostCommentQuerySet(models.QuerySet):
     def community(self):
         # Like posts, comments by a deactivated account stay hidden until
-        # it's reactivated (#49).
-        return self.filter(author__is_active=True)
+        # it's reactivated (#49). A comment an administrator removed (#57) is
+        # hidden everywhere until it is restored.
+        return self.filter(author__is_active=True, removed_at__isnull=True)
 
     def with_reported(self, user):
         # #67: marks each comment the student has already reported.
@@ -264,12 +292,27 @@ class PostComment(models.Model):
     )
     body = models.CharField(max_length=1000)
     created_at = models.DateTimeField(auto_now_add=True)
+    # #57: removed by an administrator, kept with who, when and why (like posts).
+    removed_at = models.DateTimeField(null=True, blank=True)
+    removed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='removed_post_comments',
+    )
+    removal_reason = models.CharField(max_length=300, blank=True)
 
     objects = PostCommentQuerySet.as_manager()
 
     class Meta:
         # Oldest first, so a discussion reads top to bottom.
         ordering = ['created_at', 'id']
+        permissions = [('remove_postcomment', 'Can remove and restore comments')]
+
+    @property
+    def is_removed(self):
+        return self.removed_at is not None
 
     def __str__(self):
         return f'{self.author} on {self.post}'
@@ -296,10 +339,21 @@ class ContentReport(models.Model):
     reason = models.CharField(max_length=20, choices=Reason.choices)
     details = models.TextField(max_length=500, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # #56: an administrator marks a report reviewed once they've looked at the
+    # content. Null means it is still open. Reviewing never changes the content.
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='reviewed_content_reports',
+    )
 
     class Meta:
         # Newest first, for the review queue.
         ordering = ['-created_at', '-id']
+        permissions = [('review_contentreport', 'Can mark reported content as reviewed')]
         constraints = [
             models.CheckConstraint(
                 condition=(
@@ -326,6 +380,10 @@ class ContentReport(models.Model):
     @property
     def content_type_label(self):
         return 'Post' if self.post_id else 'Comment'
+
+    @property
+    def is_reviewed(self):
+        return self.reviewed_at is not None
 
     def __str__(self):
         return f'{self.reporter} reported {self.content_type_label.lower()} {self.post_id or self.comment_id}'

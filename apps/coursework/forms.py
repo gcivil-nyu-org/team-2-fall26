@@ -3,9 +3,10 @@ from datetime import datetime
 from django import forms
 from django.utils import timezone
 from .models import Course, Assignment, Exam
+from apps.validation import VisibleTextMixin
 
 
-class CourseForm(forms.ModelForm):
+class CourseForm(VisibleTextMixin, forms.ModelForm):
     semester = forms.ChoiceField(
         error_messages={'required': 'Semester is required.'},
     )
@@ -41,6 +42,14 @@ class CourseForm(forms.ModelForm):
 
 class DeadlineField(forms.DateTimeField):
     original = None
+    default_error_messages = {
+        'ambiguous_timezone': 'This time occurs twice or does not exist because the clocks change in New York. Choose a different time.',
+    }
+
+    def validate(self, value):
+        super().validate(value)
+        if value and not 1900 <= value.year <= 2100:
+            raise forms.ValidationError('Choose a date between 1900 and 2100.')
 
     def to_python(self, value):
         if self.original and value == timezone.localtime(self.original).strftime('%Y-%m-%dT%H:%M'):
@@ -51,10 +60,15 @@ class DeadlineField(forms.DateTimeField):
                 datetime.strptime(value, '%Y-%m-%dT%H:%M')
             except ValueError:
                 raise forms.ValidationError(self.error_messages['invalid'], code='invalid')
-        return super().to_python(value)
+        try:
+            return super().to_python(value)
+        except forms.ValidationError as exc:
+            if exc.code == 'ambiguous_timezone':
+                raise forms.ValidationError(self.error_messages['ambiguous_timezone'], code='ambiguous_timezone') from exc
+            raise
 
 
-class AssignmentForm(forms.ModelForm):
+class AssignmentForm(VisibleTextMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['due_date'].original = self.instance.due_date
@@ -73,7 +87,7 @@ class AssignmentForm(forms.ModelForm):
         fields = ['title', 'due_date', 'description', 'priority', 'estimated_workload']
 
 
-class ExamForm(forms.ModelForm):
+class ExamForm(VisibleTextMixin, forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields['starts_at'].original = self.instance.starts_at

@@ -231,6 +231,9 @@ STORAGES = {
 # AWS_ACCESS_KEY_ID/AWS_SECRET_ACCESS_KEY environment variables take precedence
 # over instance-profile credentials; never put static AWS keys in EB properties.
 AWS_STORAGE_BUCKET_NAME = os.environ.get('AWS_STORAGE_BUCKET_NAME', '')
+# Local files have no media route in deployed environments. Do not report a
+# successful upload there until the supported S3 backend has been configured.
+MEDIA_UPLOADS_ENABLED = DEBUG or bool(AWS_STORAGE_BUCKET_NAME)
 if AWS_STORAGE_BUCKET_NAME:
     AWS_S3_REGION_NAME = os.environ.get('AWS_S3_REGION_NAME', 'us-east-1')
     AWS_S3_FILE_OVERWRITE = False  # keep Django's own unique-filename behavior

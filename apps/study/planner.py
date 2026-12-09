@@ -6,6 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.coursework.models import Assignment, Exam, Priority
+from apps.events.models import SavedEvent
 from .models import AvailabilityBlock, ClassMeeting, StudySession
 from .services import NYU_TIME, lock_study_account, preserved_sessions, replace_unlocked_sessions
 
@@ -115,8 +116,9 @@ def generate_study_plan(user, now=None):
 
     Items are planned soonest deadline first (an exam's deadline is its start),
     then by priority, each filling the earliest free time before it is due.
-    Locked, past, and edge-crossing sessions are kept and count toward their
-    item's workload. Work that doesn't fit is reported rather than dropped.
+    Locked, completed, past, and edge-crossing sessions are kept. Only completed
+    or upcoming kept time counts toward workload; missed sessions are history.
+    Work that doesn't fit is reported rather than dropped.
     """
     now = now or timezone.now()
     starts_at = _ceil(now)
@@ -137,6 +139,11 @@ def generate_study_plan(user, now=None):
             else:
                 items.append(item)
         if not items:
+            # Generation promises to replace unlocked upcoming sessions even
+            # when every item is finished, overdue or missing planning data.
+            StudySession.objects.owned_by(user).filter(
+                is_locked=False, is_complete=False, starts_at__gte=starts_at,
+            ).delete()
             return result
         items.sort(key=lambda item: (_deadline(item), PRIORITY_ORDER.get(item.priority, 3), item.title, isinstance(item, Exam), item.pk))
         ends_at = max(_deadline(item) for item in items)
@@ -145,6 +152,9 @@ def generate_study_plan(user, now=None):
         classes = ClassMeeting.objects.filter(course__owner=user, starts_at__lt=ends_at, ends_at__gt=starts_at)
         busy = [(item.starts_at, item.ends_at) for item in kept]
         busy += [(item.starts_at, item.ends_at) for item in classes]
+        busy += list(SavedEvent.objects.filter(
+            owner=user, event__status='confirmed', event__starts_at__lt=ends_at, event__ends_at__gt=starts_at,
+        ).values_list('event__starts_at', 'event__ends_at'))
         free = _subtract(_available(blocks, starts_at, ends_at), busy)
 
         planned = []
@@ -152,7 +162,8 @@ def generate_study_plan(user, now=None):
             # Only kept time before the deadline helps; later sessions stay on the calendar but don't count.
             deadline = _deadline(item)
             already = sum((max(min(session.ends_at, deadline) - session.starts_at, timedelta(0))
-                           for session in kept if session.item == item), timedelta(0))
+                           for session in kept if session.item == item
+                           and (session.is_complete or session.starts_at >= starts_at)), timedelta(0))
             needed = timedelta(hours=float(item.estimated_workload)) - already
             # Plan in whole 15-minute steps so sessions line up on the calendar.
             needed = -(-needed // STEP) * STEP if needed > timedelta(0) else timedelta(0)

@@ -1,4 +1,5 @@
 import json
+from datetime import timedelta
 
 from django.db import IntegrityError, models, transaction
 from django.http import JsonResponse
@@ -211,7 +212,7 @@ def friend_requests_view(request):
     if email == request.user.email.lower():
         return JsonResponse({'errors': {'email': ["You can't send a friend request to yourself."]}}, status=400)
 
-    recipient = User.objects.filter(email=email).first()
+    recipient = User.objects.filter(email=email, is_active=True).first()
     if recipient is None:
         return JsonResponse({'errors': {'email': ['No SemesterPilot account uses this email address.']}}, status=400)
 
@@ -303,17 +304,36 @@ def friend_request_view(request, pk):
 
 def _shared_post_payload(message, viewer):
     # #22: the post a message shares, or None for a plain message. A post
-    # that was deleted, or whose author is deactivated, is reported as
-    # unavailable, matching what the feed would show.
+    # that was deleted or removed by an administrator, or whose author is
+    # deactivated, is reported as unavailable, matching what the feed would show.
     if not message.shares_post:
         return None
     post = message.shared_post
-    if post is None or not post.author.is_active:
+    if post is None or not post.author.is_active or post.is_removed:
         return {'available': False}
     # is_saved and is_author describe the student viewing the feed, not the
     # message, so they're left out of the shared copy.
     details = {key: value for key, value in _post_payload(post, viewer).items() if key not in ('is_saved', 'is_author', 'comment_count', 'is_reported')}
     return {'available': True, **details}
+
+
+def _shared_event_payload(message, viewer):
+    # #25: the NYU event a message invites the friend to, or None. The event
+    # is described as the events page shows it, with is_saved for whoever is
+    # viewing the conversation, so the invited friend can save it from here.
+    if not message.shares_event:
+        return None
+    event = message.shared_event
+    if event is None:
+        return {'available': False}
+    from apps.events.models import SavedEvent
+    from apps.events.views import payload
+
+    return {
+        'available': True,
+        **payload(event),
+        'is_saved': SavedEvent.objects.filter(owner=viewer, event=event).exists(),
+    }
 
 
 def _message_payload(message, viewer):
@@ -326,6 +346,7 @@ def _message_payload(message, viewer):
         'created_at': message.created_at.isoformat(),
         'is_mine': message.sender_id == viewer.pk,
         'shared_post': _shared_post_payload(message, viewer),
+        'shared_event': _shared_event_payload(message, viewer),
     }
 
 
@@ -336,7 +357,7 @@ def conversation_view(request, pk):
     # A matching accepted FriendRequest is required for both reading and
     # writing, including when the other person supplied a direct URL.
     friend = get_object_or_404(
-        User.objects.exclude(pk=request.user.pk),
+        User.objects.filter(is_active=True).exclude(pk=request.user.pk),
         pk=pk,
     )
     if not FriendRequest.objects.accepted().between(request.user, friend).exists():
@@ -353,7 +374,8 @@ def conversation_view(request, pk):
             DirectMessage.objects.filter(
                 models.Q(sender=request.user, recipient=friend) |
                 models.Q(sender=friend, recipient=request.user)
-            ).select_related('sender', 'shared_post__author').order_by('created_at', 'pk')
+            ).select_related('sender', 'shared_post__author', 'shared_event')
+            .prefetch_related('shared_event__categories').order_by('created_at', 'pk')
         )
         return JsonResponse({
             'friend': _user_summary(friend),
@@ -411,6 +433,36 @@ def alerts_view(request):
         'friend_requests': friend_requests,
         'unread_messages': sum(unread.values()),
     })
+
+
+# #57: how long a student is told about something an administrator removed.
+# It leaves the notice by itself, and sooner if the content is restored.
+REMOVAL_NOTICE_DAYS = 30
+
+
+@require_GET
+def removed_content_view(request):
+    # #57: the student's own posts and comments an administrator removed
+    # recently, with the reason, so removed content does not just vanish.
+    # Only the author's own content is ever listed.
+    if not request.user.is_authenticated:
+        return _unauthorized()
+    since = timezone.now() - timedelta(days=REMOVAL_NOTICE_DAYS)
+    removed = [
+        {
+            'kind': 'post', 'id': post.pk, 'title': post.place_name, 'text': '',
+            'reason': post.removal_reason, 'removed_at': post.removed_at.isoformat(),
+        }
+        for post in FoodPost.objects.filter(author=request.user, removed_at__gte=since)
+    ] + [
+        {
+            'kind': 'comment', 'id': comment.pk, 'title': comment.post.place_name, 'text': comment.body[:120],
+            'reason': comment.removal_reason, 'removed_at': comment.removed_at.isoformat(),
+        }
+        for comment in PostComment.objects.filter(author=request.user, removed_at__gte=since).select_related('post')
+    ]
+    removed.sort(key=lambda item: item['removed_at'], reverse=True)
+    return JsonResponse({'removed': removed})
 
 
 @require_http_methods(['GET', 'PATCH', 'DELETE'])
@@ -513,7 +565,8 @@ def food_post_share_view(request, pk):
 @require_GET
 def saved_food_posts_view(request):
     # #53: the student's saved posts, most recently saved first. A post by a
-    # deactivated account drops out until the account is reactivated.
+    # deactivated account, or one an administrator removed (#57), drops out
+    # until the account is reactivated or the post restored.
     if not request.user.is_authenticated:
         return _unauthorized()
     saved_at = SavedPost.objects.filter(user=request.user, post=models.OuterRef('pk'))
@@ -589,11 +642,11 @@ def food_post_report_view(request, pk):
 @require_http_methods(['POST'])
 def comment_report_view(request, pk):
     # #67: report a comment the post page shows (its author and the post's
-    # author are both active).
+    # author are both active, and neither has been removed by an administrator).
     if not request.user.is_authenticated:
         return _unauthorized()
     comment = (
-        PostComment.objects.community().filter(pk=pk, post__author__is_active=True)
+        PostComment.objects.community().filter(pk=pk, post__author__is_active=True, post__removed_at__isnull=True)
         .select_related('author').first()
     )
     if comment is None:

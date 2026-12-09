@@ -1,6 +1,7 @@
 from django import forms
 
 from .models import ContentReport, FoodPost
+from apps.validation import VisibleTextMixin
 
 
 class SendFriendRequestForm(forms.Form):
@@ -27,7 +28,7 @@ class RespondToFriendRequestForm(forms.Form):
     )
 
 
-class SendDirectMessageForm(forms.Form):
+class SendDirectMessageForm(VisibleTextMixin, forms.Form):
     body = forms.CharField(
         max_length=2000,
         strip=True,
@@ -57,7 +58,7 @@ class ShareFoodPostForm(forms.Form):
     )
 
 
-class PostCommentForm(forms.Form):
+class PostCommentForm(VisibleTextMixin, forms.Form):
     # #49: the author and post come from the request, never the client.
     body = forms.CharField(
         max_length=1000,
@@ -69,7 +70,11 @@ class PostCommentForm(forms.Form):
     )
 
 
-class FoodPostForm(forms.ModelForm):
+class FoodPostForm(VisibleTextMixin, forms.ModelForm):
+    description = forms.CharField(max_length=5000, error_messages={
+        'required': 'Add a description or recommendation.',
+        'max_length': 'Recommendations must be 5000 characters or fewer.',
+    })
     # The author is deliberately not a form field: the view always sets it
     # from request.user, so a client can never post as someone else.
     class Meta:

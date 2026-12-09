@@ -1,5 +1,6 @@
 import json
 from datetime import time, timedelta
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -16,6 +17,9 @@ from .tests import StudyTestCase, instant
 class SessionControlTests(StudyTestCase):
     def setUp(self):
         super().setUp()
+        clock = patch('apps.study.services.timezone.now', return_value=instant('2026-11-01T00:00'))
+        clock.start()
+        self.addCleanup(clock.stop)
         self.entry = self.session('2026-11-02T09:00', '2026-11-02T10:00')
         self.url = reverse('study:session', args=[self.entry.pk])
         AvailabilityBlock.objects.create(owner=self.user, weekday=0, start_time=time(4), end_time=time(7))
