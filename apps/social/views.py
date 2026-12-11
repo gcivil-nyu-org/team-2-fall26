@@ -18,7 +18,8 @@ from .models import ContentReport, DirectMessage, FoodPost, FriendRequest, PostC
 
 def _json_body(request):
     try:
-        return json.loads(request.body or '{}')
+        body = json.loads(request.body or '{}')
+        return body if isinstance(body, dict) else None
     except (json.JSONDecodeError, UnicodeDecodeError):
         return None
 

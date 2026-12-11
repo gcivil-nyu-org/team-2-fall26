@@ -89,6 +89,16 @@ class AssignmentFormTests(SimpleTestCase):
             ['Enter a valid deadline date and time.'],
         )
 
+    def test_rejects_non_text_deadline_values(self):
+        for value in (20261210, True, [], [1], {}, {'date': '2026-12-10'}):
+            with self.subTest(value=value):
+                form = AssignmentForm({'title': 'Demo', 'due_date': value})
+                self.assertFalse(form.is_valid())
+                self.assertEqual(form.errors['due_date'], ['Enter a valid deadline date and time.'])
+        missing = AssignmentForm({'title': 'Demo', 'due_date': None})
+        self.assertFalse(missing.is_valid())
+        self.assertEqual(missing.errors['due_date'], ['A deadline date and time are required.'])
+
     def test_accepts_datetime_and_optional_description(self):
         form = AssignmentForm({
             'title': 'Demo',
@@ -257,7 +267,7 @@ class ExamFormTests(SimpleTestCase):
         self.assertEqual(form.errors['title'], ['Exam title is required.'])
         self.assertEqual(form.errors['starts_at'], ['An exam date and time are required.'])
 
-        for value in ('2026-12-10', 'not-a-date', '2026-13-40T09:00'):
+        for value in ('2026-12-10', 'not-a-date', '2026-13-40T09:00', 20261210, True, [], [1], {}, {'a': 1}):
             form = ExamForm({'title': 'Final', 'starts_at': value})
             self.assertFalse(form.is_valid(), value)
             self.assertEqual(form.errors['starts_at'], ['Enter a valid exam date and time.'])
