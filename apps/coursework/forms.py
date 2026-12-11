@@ -52,10 +52,14 @@ class DeadlineField(forms.DateTimeField):
             raise forms.ValidationError('Choose a date between 1900 and 2100.')
 
     def to_python(self, value):
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise forms.ValidationError(self.error_messages['invalid'], code='invalid')
         if self.original and value == timezone.localtime(self.original).strftime('%Y-%m-%dT%H:%M'):
             return self.original
         # Django also accepts ISO date-only input; require an explicit time.
-        if isinstance(value, str) and value.strip():
+        if value.strip():
             try:
                 datetime.strptime(value, '%Y-%m-%dT%H:%M')
             except ValueError:

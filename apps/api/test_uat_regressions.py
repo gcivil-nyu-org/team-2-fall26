@@ -188,3 +188,40 @@ class UATRegressions(StudyTestCase):
         call_command('repair_deadline', 'assignment', str(self.assignment.pk), deadline='2027-01-01T12:00', apply=True, stdout=output)
         self.assignment.refresh_from_db()
         self.assertEqual(self.assignment.due_date, eastern('2027-01-01T12:00'))
+
+    def test_wrongly_typed_social_and_coursework_inputs_return_400(self):
+        exam = Exam.objects.create(course=self.course, title='Midterm', starts_at=eastern('2026-12-10T10:00'))
+        for path in ('/api/social/friends/requests/', '/api/social/posts/'):
+            for body in ([], 123, 'text'):
+                with self.subTest(path=path, body=body):
+                    response = self.post(path, body)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json()['detail'], 'Invalid JSON.')
+        for bad_date in (20261210, True, [1], {'date': '2026-12-10'}):
+            with self.subTest(bad_date=bad_date):
+                create_assignment = self.post(
+                    f'/api/courses/{self.course.pk}/assignments/',
+                    {'title': 'HW', 'due_date': bad_date},
+                )
+                self.assertEqual(create_assignment.status_code, 400)
+                self.assertEqual(create_assignment.json()['errors']['due_date'], ['Enter a valid deadline date and time.'])
+                create_exam = self.post(
+                    f'/api/courses/{self.course.pk}/exams/',
+                    {'title': 'Final', 'starts_at': bad_date},
+                )
+                self.assertEqual(create_exam.status_code, 400)
+                self.assertEqual(create_exam.json()['errors']['starts_at'], ['Enter a valid exam date and time.'])
+                edit_assignment = self.client.put(
+                    f'/api/assignments/{self.assignment.pk}/',
+                    json.dumps({'title': 'HW', 'due_date': bad_date}),
+                    content_type='application/json',
+                )
+                self.assertEqual(edit_assignment.status_code, 400)
+                self.assertEqual(edit_assignment.json()['errors']['due_date'], ['Enter a valid deadline date and time.'])
+                edit_exam = self.client.put(
+                    f'/api/exams/{exam.pk}/',
+                    json.dumps({'title': 'Final', 'starts_at': bad_date}),
+                    content_type='application/json',
+                )
+                self.assertEqual(edit_exam.status_code, 400)
+                self.assertEqual(edit_exam.json()['errors']['starts_at'], ['Enter a valid exam date and time.'])

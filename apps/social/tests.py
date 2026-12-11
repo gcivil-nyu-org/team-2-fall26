@@ -75,8 +75,11 @@ class SendFriendRequestTests(SocialTestCase):
         self.assertEqual(response.status_code, 201)
 
     def test_rejects_invalid_json(self):
-        response = self.client.post(self.url, 'not json', content_type='application/json')
-        self.assertEqual(response.status_code, 400)
+        for body in ['not json', '[]', '123', '"student@nyu.edu"']:
+            with self.subTest(body=body):
+                response = self.client.post(self.url, body, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['detail'], 'Invalid JSON.')
 
     def test_cannot_send_a_request_to_self(self):
         response = self.send(self.user.email)
@@ -483,8 +486,11 @@ class RespondToFriendRequestTests(SocialTestCase):
         self.assertEqual(self.incoming.status, FriendRequest.Status.ACCEPTED)
 
     def test_rejects_invalid_json(self):
-        response = self.client.patch(self.url, 'not json', content_type='application/json')
-        self.assertEqual(response.status_code, 400)
+        for body in ['not json', '[]', '123', '"accepted"']:
+            with self.subTest(body=body):
+                response = self.client.patch(self.url, body, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['detail'], 'Invalid JSON.')
 
 
 class CancelFriendRequestTests(SocialTestCase):
@@ -660,9 +666,11 @@ class CreateFoodPostTests(SocialTestCase):
         self.assertFalse(FoodPost.objects.exists())
 
     def test_rejects_invalid_json(self):
-        response = self.client.post(self.url, '{not json', content_type='application/json')
-        self.assertEqual(response.status_code, 400)
-        self.assertEqual(response.json()['detail'], 'Invalid JSON.')
+        for body in ['{not json', '[]', '123', '"food"']:
+            with self.subTest(body=body):
+                response = self.client.post(self.url, body, content_type='application/json')
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json()['detail'], 'Invalid JSON.')
         self.assertFalse(FoodPost.objects.exists())
 
 
