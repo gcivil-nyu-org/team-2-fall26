@@ -511,9 +511,11 @@ new uploads with a clear message (see above); `/media/` is not served by the app
 
 **Also fixed:** EB's default nginx config caps uploads at 1MB, below our 2MB
 app-level limit, which would reject a valid upload before it even reached
-Django. `.ebextensions/02_nginx_upload_size.config` raises nginx's own limit to
+Django. `.platform/nginx/conf.d/upload_size.conf` raises nginx's own limit to
 3MB so the app's own size-limit error (not a generic nginx 413) is what a user
-sees for an oversized file.
+sees for an oversized file. On Amazon Linux 2023, nginx overrides must live
+under `.platform/nginx/`; files written into `/etc/nginx` by `.ebextensions`
+don't survive EB's proxy setup on deploy.
 
 ## Project structure
 

@@ -40,7 +40,9 @@ export async function api(path, options = {}) {
     const fallback = response.status === 401 ? 'Your session expired. Please sign in again.'
       : response.status === 404 ? 'This page could not be found or is not available to your account.'
         : response.status === 403 ? 'Your session may have expired. Refresh the page and sign in again before retrying.'
-          : 'Something went wrong. Please try again.'
+          // nginx answers an oversized body itself with an HTML page, so there's no JSON detail.
+          : response.status === 413 ? 'That file is too large to upload.'
+            : 'Something went wrong. Please try again.'
     const error = new Error(data.detail || fallback)
     error.status = response.status
     error.errors = data.errors || {}
