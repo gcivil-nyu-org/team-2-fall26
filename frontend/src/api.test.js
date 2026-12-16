@@ -62,6 +62,15 @@ test('GET/HEAD/OPTIONS requests never need a CSRF token', () => {
 })
 
 
+test('an nginx 413 (HTML body, no JSON) gets a file-too-large message, not the generic one', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 413, json: async () => { throw new SyntaxError('Unexpected token <') } }))
+  await assert.rejects(api('/profile/'), (error) => {
+    assert.equal(error.status, 413)
+    assert.equal(error.message, 'That file is too large to upload.')
+    return true
+  })
+})
+
 test('reschedule warnings survive the API error response', async (t) => {
   const warnings = ['This time overlaps another study session.']
   t.mock.method(globalThis, 'fetch', async () => ({ ok: false, status: 409, json: async () => ({ detail: 'Review warnings.', warnings }) }))

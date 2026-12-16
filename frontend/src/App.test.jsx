@@ -219,6 +219,25 @@ describe('profile picture upload on the Edit Profile page', () => {
     expect(screen.getByLabelText(/upload a profile photo/i).querySelector('img')).toBeNull()
   })
 
+  test('an upload rejected by nginx with 413 shows the size limit, not a generic error', async () => {
+    const user = userEvent.setup()
+    mockProfileLoad({ first_name: 'Sanchu', last_name: 'Kavitha Babu', email: 'sanchu@nyu.edu', profile_picture: null })
+    renderWithAuth(<ProfilePage />)
+    await waitFor(() => expect(screen.getByLabelText(/upload a profile photo/i)).toBeInTheDocument())
+
+    const error = new Error('That file is too large to upload.')
+    error.status = 413
+    error.errors = {}
+    vi.mocked(realApi).mockImplementationOnce(async () => { throw error })
+
+    const file = new File(['pixel'], 'too-big.png', { type: 'image/png' })
+    await user.upload(screen.getByTestId('profile-picture-input'), file)
+
+    await waitFor(() => expect(screen.getByText('Image must be smaller than 2MB.')).toBeInTheDocument())
+    expect(screen.queryByText(/something went wrong/i)).not.toBeInTheDocument()
+    expect(screen.getByLabelText(/upload a profile photo/i).querySelector('img')).toBeNull()
+  })
+
   test('removing a picture reverts the avatar to initials and hides the remove option', async () => {
     const user = userEvent.setup()
     mockProfileLoad({ first_name: 'Sanchu', last_name: 'Kavitha Babu', email: 'sanchu@nyu.edu', profile_picture: '/media/profile-pictures/old.png' })

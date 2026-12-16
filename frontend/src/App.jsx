@@ -1003,7 +1003,9 @@ export function ProfilePage() {
       setPicture(data.user.profile_picture)
       await refresh()
     } catch (error) {
-      setPictureError(error.errors?.profile_picture?.[0] || error.message)
+      // A 413 comes from nginx before Django sees the file; show the same limit Django enforces.
+      setPictureError(error.errors?.profile_picture?.[0]
+        || (error.status === 413 ? 'Image must be smaller than 2MB.' : error.message))
     } finally {
       setPictureBusy(false)
     }
